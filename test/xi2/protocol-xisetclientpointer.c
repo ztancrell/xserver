@@ -131,6 +131,12 @@ test_XISetClientPointer(void)
     request_XISetClientPointer(&request, Success);
     assert(client_request.clientPtr->id == 2);
 
+    dbg("Testing BadDevice for a disabled master\n");
+    devices.vcp->enabled = FALSE;
+    request.deviceid = devices.vcp->id;
+    request_XISetClientPointer(&request, BadDevice);
+    devices.vcp->enabled = TRUE;
+
     dbg("Testing invalid window\n");
     request.win = INVALID_WINDOW_ID;
     request.deviceid = devices.vcp->id;
