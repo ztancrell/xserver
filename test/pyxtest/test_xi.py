@@ -454,6 +454,34 @@ class TestXIChangeCursor:
         )
 
 
+class TestXIDisabledMasterShutdown:
+    """Regression test for shutdown with a master added with enable=0."""
+
+    @pytest.mark.asan
+    def test_shutdown_with_disabled_master(self, xserver, xi_xclient):
+        """
+        A master added with enable=0 is never paired, so its XTest slave
+        looked floating at shutdown and kept a pointer to the freed master.
+        """
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        xi_xclient.send_request(
+            xi.XIAddMasterRequest(opcode=opcode, name=b"disabled", enable=0)
+        )
+        # XIChangeHierarchy has no reply, sync with a round trip
+        xi_xclient.send_request(xi.XIQueryVersionRequest(opcode=opcode))
+        resp = xi_xclient.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+        assert xserver.is_alive, "Server crashed"
+
+        # Shut down with SIGTERM but keep stderr open for the ASAN check;
+        # stop() would close it.
+        # Without the fix: heap-use-after-free in CloseDownDevices
+        xserver._process.terminate()
+        xserver._process.wait(timeout=10)
+        errors = xserver.get_asan_errors()
+        assert not errors, "\n\n".join(str(e) for e in errors)
+
+
 class TestXIDevicePropertyNotifySwap:
     """Regression test for a missing byte-swap handler for
     DevicePropertyNotify events."""

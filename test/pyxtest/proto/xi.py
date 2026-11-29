@@ -12,6 +12,7 @@ XGetDeviceProperty = 39
 
 # XI2 minor opcodes
 XIChangeCursor = 42
+XIChangeHierarchy = 43
 XIQueryVersion = 47
 XIPassiveGrabDevice = 54
 XIPassiveUngrabDevice = 55
@@ -74,6 +75,32 @@ class XIQueryVersionRequest:
             self.major,
             self.minor,
         )
+
+
+@dataclass
+class XIAddMasterRequest:
+    """XIChangeHierarchy request with a single XIAddMaster change."""
+
+    opcode: int
+    name: bytes
+    send_core: int = 1
+    enable: int = 1
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        pad = (-len(self.name)) % 4
+        change_len = 2 + (len(self.name) + pad) // 4  # in 4-byte units
+        return struct.pack(
+            f"{byte_order}BBH B3x HHHBB",
+            self.opcode,
+            XIChangeHierarchy,
+            2 + change_len,
+            1,  # num_changes
+            1,  # XIAddMaster
+            change_len,
+            len(self.name),
+            self.send_core,
+            self.enable,
+        ) + self.name + b"\0" * pad
 
 
 @dataclass
