@@ -95,7 +95,8 @@ ProcXIQueryPointer(ClientPtr client)
     }
 
     if (pDev->valuator == NULL || IsKeyboardDevice(pDev) ||
-        (!InputDevIsMaster(pDev) && !InputDevIsFloating(pDev))) {   /* no attached devices */
+        (!InputDevIsMaster(pDev) && !InputDevIsFloating(pDev)) ||   /* no attached devices */
+        !pDev->enabled || !pDev->spriteInfo->sprite) {   /* disabled, no sprite */
         client->errorValue = stuff->deviceid;
         return BadDevice;
     }

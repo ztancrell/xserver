@@ -190,6 +190,12 @@ test_XIWarpPointer(void)
 
     /* FIXME: src_x/y checks */
 
+    /* a disabled master has no sprite to warp */
+    devices.vcp->enabled = FALSE;
+    request.deviceid = devices.vcp->id;
+    request_XIWarpPointer(&client_request, &request, BadDevice);
+    devices.vcp->enabled = TRUE;
+
     client_request.req_len -= 2; /* invalid length */
     request_XIWarpPointer(&client_request, &request, BadLength);
 }

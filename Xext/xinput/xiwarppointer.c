@@ -89,8 +89,10 @@ ProcXIWarpPointer(ClientPtr client)
         return rc;
     }
 
+    /* a disabled device has no sprite to warp */
     if ((!InputDevIsMaster(pDev) && !InputDevIsFloating(pDev)) ||
-        (InputDevIsMaster(pDev) && !IsPointerDevice(pDev))) {
+        (InputDevIsMaster(pDev) && !IsPointerDevice(pDev)) ||
+        !pDev->enabled || !pDev->spriteInfo->sprite) {
         client->errorValue = stuff->deviceid;
         return BadDevice;
     }

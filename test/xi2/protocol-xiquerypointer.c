@@ -197,6 +197,12 @@ test_XIQueryPointer(void)
     request.deviceid = devices.mouse->id;
     request_XIQueryPointer(&client_request, &request, Success);
 
+    /* a disabled master has no sprite to query */
+    devices.vcp->enabled = FALSE;
+    request.deviceid = devices.vcp->id;
+    request_XIQueryPointer(&client_request, &request, BadDevice);
+    devices.vcp->enabled = TRUE;
+
     /* test REQUEST_SIZE_MATCH */
     client_request.req_len -= 4;
     request_XIQueryPointer(&client_request, &request, BadLength);

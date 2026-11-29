@@ -6168,6 +6168,10 @@ SetClientPointer(ClientPtr client, DeviceIntPtr device)
                "Cannot be ClientPointer\n", device->id);
         return BadDevice;
     }
+    else if (!device->enabled || !device->spriteInfo->sprite) {
+        /* disabled masters have no sprite, core requests would crash */
+        return BadDevice;
+    }
     client->clientPtr = device;
     return Success;
 }
