@@ -1080,12 +1080,12 @@ CloseDownDevices(void)
      * to NULL and pretend nothing happened.
      */
     for (DeviceIntPtr dev = inputInfo.devices; dev; dev = dev->next) {
-        if (!InputDevIsMaster(dev) && !InputDevIsFloating(dev))
+        if (!InputDevIsMaster(dev) && dev->master)
             dev->master = NULL;
     }
 
     for (DeviceIntPtr dev = inputInfo.off_devices; dev; dev = dev->next) {
-        if (!InputDevIsMaster(dev) && !InputDevIsFloating(dev))
+        if (!InputDevIsMaster(dev) && dev->master)
             dev->master = NULL;
     }
 
