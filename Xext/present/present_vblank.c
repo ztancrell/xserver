@@ -108,6 +108,9 @@ present_vblank_init(present_vblank_ptr vblank,
         vblank->kind = PresentCompleteKindNotifyMSC;
 
     vblank->serial = serial;
+#ifdef DRI3
+    vblank->efd = -1; /* before any goto no_mem: destroy closes efd >= 0 */
+#endif
 
     if (valid) {
         vblank->valid = RegionDuplicate(valid);
@@ -158,8 +161,6 @@ present_vblank_init(present_vblank_ptr vblank,
     }
 
 #ifdef DRI3
-    vblank->efd = -1;
-
     if (acquire_syncobj) {
         vblank->acquire_syncobj = acquire_syncobj;
         ++acquire_syncobj->refcount;

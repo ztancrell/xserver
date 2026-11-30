@@ -47,7 +47,12 @@ glamor_upload_boxes(DrawablePtr drawable, BoxPtr in_boxes, int in_nbox,
     char *tmp_bits = NULL;
 
     if (glamor_drawable_effective_depth(drawable) == 24 && pixmap->drawable.depth == 32) {
-        int tmp_height = pixmap->drawable.height - dy_dst + dy_src;
+        /* Only rows the boxes reach are read below, so size from the boxes,
+         * not from the offset: a far-off y used to allocate ~2 GB. */
+        int tmp_height = 0;
+        for (int i = 0; i < in_nbox; i++)
+            tmp_height = MAX(tmp_height, in_boxes[i].y2 + dy_src);
+        tmp_height = MIN(tmp_height, pixmap->drawable.height - dy_dst + dy_src);
         if (tmp_height > 0) {
             if (byte_stride > 0 && tmp_height > INT_MAX / byte_stride)
                 return;
