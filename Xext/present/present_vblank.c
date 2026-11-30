@@ -62,6 +62,7 @@ present_want_async_flip(uint32_t options, uint32_t capabilities)
  */
 Bool
 present_vblank_init(present_vblank_ptr vblank,
+                    ClientPtr client,
                     WindowPtr window,
                     PixmapPtr pixmap,
                     CARD32 serial,
@@ -97,6 +98,7 @@ present_vblank_init(present_vblank_ptr vblank,
     xorg_list_append(&vblank->window_list, &window_priv->vblank);
     xorg_list_init(&vblank->event_queue);
 
+    vblank->client = client;
     vblank->screen = screen;
     vblank->window = window;
     vblank->pixmap = pixmap;
@@ -187,7 +189,8 @@ no_mem:
 }
 
 present_vblank_ptr
-present_vblank_create(WindowPtr window,
+present_vblank_create(ClientPtr client,
+                      WindowPtr window,
                       PixmapPtr pixmap,
                       CARD32 serial,
                       RegionPtr valid,
@@ -215,7 +218,7 @@ present_vblank_create(WindowPtr window,
     if (!vblank)
         return NULL;
 
-    if (present_vblank_init(vblank, window, pixmap, serial, valid, update,
+    if (present_vblank_init(vblank, client, window, pixmap, serial, valid, update,
                             x_off, y_off, target_crtc, wait_fence, idle_fence,
 #ifdef DRI3
                             acquire_syncobj, release_syncobj,

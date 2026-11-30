@@ -763,7 +763,8 @@ present_scmd_update_window_crtc(WindowPtr window, RRCrtcPtr crtc, uint64_t new_m
 }
 
 static int
-present_scmd_pixmap(WindowPtr window,
+present_scmd_pixmap(ClientPtr client,
+                    WindowPtr window,
                     PixmapPtr pixmap,
                     CARD32 serial,
                     RegionPtr valid,
@@ -862,7 +863,8 @@ present_scmd_pixmap(WindowPtr window,
         }
     }
 
-    vblank = present_vblank_create(window,
+    vblank = present_vblank_create(client,
+                                   window,
                                    pixmap,
                                    serial,
                                    valid,

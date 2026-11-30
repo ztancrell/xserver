@@ -80,10 +80,11 @@ static void present_close_screen(CallbackListPtr *pcbl, ScreenPtr screen, void *
 }
 
 /*
- * Free any queued presentations for this window
+ * Free any queued presentations for this window; with a client, only that
+ * client's ones
  */
 static void
-present_free_window_vblank(WindowPtr window)
+present_free_window_vblank(WindowPtr window, ClientPtr client)
 {
     ScreenPtr                   screen = window->drawable.pScreen;
     present_screen_priv_ptr     screen_priv = present_screen_priv(screen);
@@ -91,9 +92,37 @@ present_free_window_vblank(WindowPtr window)
     present_vblank_ptr          vblank, tmp;
 
     xorg_list_for_each_entry_safe(vblank, tmp, &window_priv->vblank, window_list) {
+        if (client && vblank->client != client)
+            continue;
         screen_priv->abort_vblank(window->drawable.pScreen, window, vblank->crtc, vblank->event_id, vblank->target_msc);
         present_vblank_destroy(vblank);
     }
+}
+
+static int
+present_free_client_window_vblank(WindowPtr window, void *client)
+{
+    if (present_window_priv(window))
+        present_free_window_vblank(window, client);
+    return WT_WALKCHILDREN;
+}
+
+/*
+ * A client that goes away takes its queued presentations with it, even on
+ * windows that outlive it (such as the root window)
+ */
+static void
+present_client_state(CallbackListPtr *pcbl, void *unused, void *data)
+{
+    ClientPtr client = ((NewClientInfoRec *) data)->client;
+
+    if (client->clientState != ClientStateGone)
+        return;
+
+    DIX_FOR_EACH_SCREEN({
+        if (present_screen_priv(walkScreen))
+            WalkTree(walkScreen, present_free_client_window_vblank, client);
+    });
 }
 
 /*
@@ -118,7 +147,7 @@ present_destroy_window(CallbackListPtr *pcbl, ScreenPtr pScreen, WindowPtr windo
     if (window_priv) {
         present_clear_window_notifies(window);
         present_free_events(window);
-        present_free_window_vblank(window);
+        present_free_window_vblank(window, NULL);
 
         screen_priv->clear_window_flip(window);
 
@@ -287,6 +316,9 @@ present_extension_init(void)
         goto bail;
 
     if (!present_event_init())
+        goto bail;
+
+    if (!AddCallback(&ClientStateCallback, present_client_state, NULL))
         goto bail;
 
     DIX_FOR_EACH_SCREEN({

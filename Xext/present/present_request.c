@@ -163,7 +163,7 @@ proc_present_pixmap_common(ClientPtr client,
             return ret;
     }
 
-    ret = present_pixmap(window, pixmap, req_serial,
+    ret = present_pixmap(client, window, pixmap, req_serial,
                          valid, update, req_x_off, req_y_off, target_crtc,
                          wait_fence, idle_fence,
 #ifdef DRI3
@@ -223,7 +223,7 @@ proc_present_notify_msc(ClientPtr client)
         }
     }
 
-    return present_notify_msc(window, stuff->serial,
+    return present_notify_msc(client, window, stuff->serial,
                               stuff->target_msc, stuff->divisor, stuff->remainder);
 }
 

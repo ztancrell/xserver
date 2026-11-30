@@ -186,6 +186,23 @@ OsInit(void)
         if (!server_poll)
             FatalError("failed to allocate poll structure");
 
+#if !defined(WIN32) && defined(HAVE_POLL)
+        /* Every client and every buffer handed over by fd costs the server
+         * an fd; the usual soft limit of 1024 runs out long before the hard
+         * one. Without poll() we fall back to select(), which can't take fds
+         * past FD_SETSIZE, so the limit stays as it is there.
+         * lean: children (xkbcomp via Popen, modprobe) inherit the raised
+         * soft limit; restore it in the spawn paths if one of them minds. */
+        {
+            struct rlimit rl;
+
+            if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
+                rl.rlim_cur = rl.rlim_max;
+                setrlimit(RLIMIT_NOFILE, &rl);
+            }
+        }
+#endif
+
 #if defined(HAVE_BACKTRACE) && defined(HAVE_EXECINFO_H)
         /*
          * initialize the backtracer, since the ctor calls dlopen(), which
