@@ -696,6 +696,25 @@ drmmode_crtc_get_fb_id(xf86CrtcPtr crtc, uint32_t *fb_id, int *x, int *y)
     return TRUE;
 }
 
+/*
+ * While DPMS is off the TearFree flips are skipped, so the buffer the CRTC
+ * scans out still holds the frame from before it went off. Bring it up to date
+ * before the CRTC is turned back on, or waking the monitor briefly shows that
+ * old frame. The front buffer's damage is exactly what it is missing, so it is
+ * emptied once copied; the back buffer's damage is left alone.
+ */
+static void
+drmmode_tearfree_refresh_front(xf86CrtcPtr crtc)
+{
+    drmmode_crtc_private_ptr drmmode_crtc = crtc->driver_private;
+    drmmode_tearfree_ptr trf = &drmmode_crtc->tearfree;
+
+    if (crtc->enabled && trf->buf[trf->back_idx ^ 1].px &&
+        !RegionNil(&trf->buf[trf->back_idx ^ 1].dmg))
+        drmmode_copy_damage(crtc, trf->buf[trf->back_idx ^ 1].px,
+                            &trf->buf[trf->back_idx ^ 1].dmg, TRUE);
+}
+
 void
 drmmode_set_dpms(ScrnInfoPtr scrn, int dpms, int flags)
 {
@@ -728,6 +747,9 @@ drmmode_set_dpms(ScrnInfoPtr scrn, int dpms, int flags)
         Bool active = FALSE;
 
         ret |= crtc_add_dpms_props(req, crtc, dpms, &active);
+
+        if (dpms == DPMSModeOn && active)
+            drmmode_tearfree_refresh_front(crtc);
 
         if (dpms == DPMSModeOn && active && drmmode_crtc->need_modeset) {
             uint32_t fb_id;
@@ -3270,6 +3292,8 @@ drmmode_output_dpms(xf86OutputPtr output, int mode)
         if (mode != DPMSModeOn && !ms->pending_modeset)
             drmmode_output_disable(output);
     } else {
+        if (mode == DPMSModeOn && crtc)
+            drmmode_tearfree_refresh_front(crtc);
         drmModeConnectorSetProperty(drmmode->fd, koutput->connector_id,
                                     drmmode_output->dpms_enum_id, mode);
     }
