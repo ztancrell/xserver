@@ -105,6 +105,17 @@ glamor_trapezoids(CARD8 op,
 
     miTrapezoidBounds(ntrap, traps, &bounds);
 
+    /* Only the part inside the destination's clip can be drawn: size the
+     * mask from that, not from the whole trapezoid. */
+    {
+        BoxPtr clip = RegionExtents(dst->pCompositeClip);
+
+        bounds.x1 = MAX(bounds.x1, clip->x1 - dst->pDrawable->x);
+        bounds.y1 = MAX(bounds.y1, clip->y1 - dst->pDrawable->y);
+        bounds.x2 = MIN(bounds.x2, clip->x2 - dst->pDrawable->x);
+        bounds.y2 = MIN(bounds.y2, clip->y2 - dst->pDrawable->y);
+    }
+
     if (bounds.y1 >= bounds.y2 || bounds.x1 >= bounds.x2)
         return;
 
