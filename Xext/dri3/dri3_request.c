@@ -474,7 +474,8 @@ proc_dri3_buffers_from_pixmap(ClientPtr client)
 
     for (int i = 0; i < num_fds; i++) {
         if (WriteFdToClient(client, fds[i], TRUE) < 0) {
-            while (i--)
+            /* fds[0..i-1] are queued and closed once sent; close the rest */
+            for (; i < num_fds; i++)
                 close(fds[i]);
             return BadAlloc;
         }
