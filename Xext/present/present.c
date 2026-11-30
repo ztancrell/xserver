@@ -228,7 +228,8 @@ present_get_target_msc(uint64_t target_msc_arg,
 }
 
 int
-present_pixmap(WindowPtr window,
+present_pixmap(ClientPtr client,
+               WindowPtr window,
                PixmapPtr pixmap,
                CARD32 serial,
                RegionPtr valid,
@@ -254,7 +255,8 @@ present_pixmap(WindowPtr window,
     ScreenPtr                   screen = window->drawable.pScreen;
     present_screen_priv_ptr     screen_priv = present_screen_priv(screen);
 
-    return screen_priv->present_pixmap(window,
+    return screen_priv->present_pixmap(client,
+                                       window,
                                        pixmap,
                                        serial,
                                        valid,
@@ -279,13 +281,15 @@ present_pixmap(WindowPtr window,
 }
 
 int
-present_notify_msc(WindowPtr window,
+present_notify_msc(ClientPtr client,
+                   WindowPtr window,
                    CARD32 serial,
                    uint64_t target_msc,
                    uint64_t divisor,
                    uint64_t remainder)
 {
-    return present_pixmap(window,
+    return present_pixmap(client,
+                          window,
                           NULL,
                           serial,
                           NULL, NULL,

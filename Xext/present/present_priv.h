@@ -67,6 +67,7 @@ struct present_notify {
 
 struct present_vblank {
     struct xorg_list    window_list;
+    ClientPtr           client;         /* client that queued it; NULL if none */
     struct xorg_list    event_queue;
     ScreenPtr           screen;
     WindowPtr           window;
@@ -124,7 +125,8 @@ typedef void (*present_priv_check_flip_window_ptr)(WindowPtr window);
 typedef Bool (*present_priv_can_window_flip_ptr)(WindowPtr window);
 typedef void (*present_priv_clear_window_flip_ptr)(WindowPtr window);
 
-typedef int (*present_priv_pixmap_ptr)(WindowPtr window,
+typedef int (*present_priv_pixmap_ptr)(ClientPtr client,
+                                       WindowPtr window,
                                        PixmapPtr pixmap,
                                        CARD32 serial,
                                        RegionPtr valid,
@@ -293,7 +295,8 @@ present_get_target_msc(uint64_t target_msc_arg,
                        uint32_t options);
 
 int
-present_pixmap(WindowPtr window,
+present_pixmap(ClientPtr client,
+               WindowPtr window,
                PixmapPtr pixmap,
                CARD32 serial,
                RegionPtr valid,
@@ -317,7 +320,8 @@ present_pixmap(WindowPtr window,
                int num_notifies);
 
 int
-present_notify_msc(WindowPtr window,
+present_notify_msc(ClientPtr client,
+                   WindowPtr window,
                    CARD32 serial,
                    uint64_t target_msc,
                    uint64_t divisor,
@@ -473,6 +477,7 @@ present_vblank_notify(present_vblank_ptr vblank, CARD8 kind, CARD8 mode, uint64_
 
 Bool
 present_vblank_init(present_vblank_ptr vblank,
+                    ClientPtr client,
                     WindowPtr window,
                     PixmapPtr pixmap,
                     CARD32 serial,
@@ -497,7 +502,8 @@ present_vblank_init(present_vblank_ptr vblank,
                     uint64_t crtc_msc);
 
 present_vblank_ptr
-present_vblank_create(WindowPtr window,
+present_vblank_create(ClientPtr client,
+                      WindowPtr window,
                       PixmapPtr pixmap,
                       CARD32 serial,
                       RegionPtr valid,
