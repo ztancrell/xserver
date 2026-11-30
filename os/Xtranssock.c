@@ -1218,6 +1218,9 @@ nFd(struct _XtransConnFd **prev)
     return n;
 }
 
+#define MAX_FDS		128	/* fds per sendmsg/recvmsg */
+#define MAX_QUEUED_FDS	4096	/* fds queued per client before SendFd fails */
+
 static int _XSERVTransSocketRecvFd (XtransConnInfo ciptr)
 {
     prmsg (2, "SocketRecvFd(%d)\n", ciptr->fd);
@@ -1227,6 +1230,11 @@ static int _XSERVTransSocketRecvFd (XtransConnInfo ciptr)
 static int _XSERVTransSocketSendFd (
     XtransConnInfo ciptr, int fd, int do_close)
 {
+    /* On failure the fd stays the caller's, as WriteFdToClient's callers expect. */
+    if (nFd(&ciptr->send_fds) >= MAX_QUEUED_FDS) {
+        errno = ENOMEM;
+        return -1;
+    }
     appendFd(&ciptr->send_fds, fd, do_close);
     return 0;
 }
@@ -1243,8 +1251,6 @@ static int _XSERVTransSocketSendFdInvalid(
     errno = EINVAL;
     return -1;
 }
-
-#define MAX_FDS		128
 
 union fd_pass {
 	struct cmsghdr	cmsghdr;
@@ -1317,6 +1323,16 @@ static ssize_t _XSERVTransSocketWrite (
         union fd_pass           cmsgbuf;
         int                     nfd = nFd(&ciptr->send_fds);
         struct _XtransConnFd    *cf = ciptr->send_fds;
+
+        /* One message carries at most MAX_FDS fds. With more queued, send
+         * one byte so FlushClient's loop sends the next batch; every fd
+         * reply leaves at least 32 bytes in the buffer to carry them. */
+        if (nfd > MAX_FDS) {
+            nfd = MAX_FDS;
+            if (size > 1)
+                size = 1;
+        }
+
         struct iovec iov = {
             .iov_len = size,
             .iov_base = (char*)buf,
