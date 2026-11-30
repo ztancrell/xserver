@@ -789,6 +789,16 @@ ms_tearfree_do_flips(ScreenPtr pScreen)
         if (!ms_tearfree_is_active_on_crtc(crtc)) {
             /* Notify any lingering DRI clients waiting for a flip to finish */
             ms_tearfree_dri_abort_all(crtc);
+            /* DPMS off, including the screen saver's blank (xf86SaveScreen
+             * goes through xf86DPMSSet), skips flips. The kernel may still
+             * scan out the front buffer, so copy the damage straight into it;
+             * otherwise the monitor keeps the frame from before the blank.
+             */
+            if (trf->buf[0].px && scrn->vtSema && crtc->enabled &&
+                !trf->flip_seq &&
+                !RegionNil(&trf->buf[trf->back_idx ^ 1].dmg))
+                drmmode_copy_damage(crtc, trf->buf[trf->back_idx ^ 1].px,
+                                    &trf->buf[trf->back_idx ^ 1].dmg, TRUE);
             continue;
         }
 
