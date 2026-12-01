@@ -106,8 +106,9 @@ jobs:
         id: test
         if: steps.new.outputs.go
         run: |
-          # test/tests-common.c exits 0 when a group dies from an assert after an earlier test in it
-          # passed, so a group passes only on exit 0 with " Pass" and no " FAIL".
+          # A group passes only on exit 0 with " Pass" and no " FAIL". Superseded: test/tests-common.c
+          # exited 0 when a group died from an assert after an earlier test in it passed; it now
+          # exits 128 + the signal, and the " FAIL" check stays as a second guard.
           bad= ; fixed=
           echo '| Group | Result |' > tests.md; echo '|---|---|' >> tests.md
           for g in $(grep -oP '^\s*run_test\(\K\w+' test/tests.c); do
