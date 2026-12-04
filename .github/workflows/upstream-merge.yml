@@ -24,7 +24,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   REPO: ${{ github.repository }}
   # Groups that fail on master today; reported, but they do not fail the job.
-  KNOWN_FAILURES: signal_logging_test protocol_xigetselectedevents_test protocol_xipassivegrabdevice_test protocol_eventconvert_test
+  KNOWN_FAILURES: protocol_xigetselectedevents_test protocol_xipassivegrabdevice_test protocol_eventconvert_test
 jobs:
   merge:
     # Only in a ztancrell fork, on its master: never runs in X11Libre or any other copy of this file.
