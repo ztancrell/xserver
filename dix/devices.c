@@ -524,6 +524,13 @@ DisableDevice(DeviceIntPtr dev, BOOL sendevent)
 
     FreeSprite(dev);
 
+    /* a client may have the device set as client pointer, it has no sprite
+     * now; PickPointer() picks a new one on next use */
+    for (int j = 0; j < currentMaxClients; j++) {
+        if (clients[j] && clients[j]->clientPtr == dev)
+            clients[j]->clientPtr = NULL;
+    }
+
     LeaveWindow(dev);
     SetFocusOut(dev);
 

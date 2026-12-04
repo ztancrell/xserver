@@ -13,7 +13,9 @@ XGetDeviceProperty = 39
 # XI2 minor opcodes
 XIChangeCursor = 42
 XIChangeHierarchy = 43
+XISetClientPointer = 44
 XIQueryVersion = 47
+XIQueryDevice = 48
 XIPassiveGrabDevice = 54
 XIPassiveUngrabDevice = 55
 XIChangeProperty = 57
@@ -101,6 +103,42 @@ class XIAddMasterRequest:
             self.send_core,
             self.enable,
         ) + self.name + b"\0" * pad
+
+
+@dataclass
+class XISetClientPointerRequest:
+    """XISetClientPointer request; window 0 means the requesting client."""
+
+    opcode: int
+    deviceid: int
+    window: int = 0
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I H2x",
+            self.opcode,
+            XISetClientPointer,
+            3,
+            self.window,
+            self.deviceid,
+        )
+
+
+@dataclass
+class XIQueryDeviceRequest:
+    """XIQueryDevice request."""
+
+    opcode: int
+    deviceid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH H2x",
+            self.opcode,
+            XIQueryDevice,
+            2,
+            self.deviceid,
+        )
 
 
 @dataclass

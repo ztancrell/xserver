@@ -558,3 +558,56 @@ class TestXIDevicePropertyNotifySwap:
 
         atom = struct.unpack_from(f"{c._byte_order}I", events[0].data, 8)[0]
         assert atom == prop, "DevicePropertyNotify atom not byte-swapped"
+
+
+class TestXIDisabledClientPointer:
+    """Regression test for disabling a master that is a client pointer."""
+
+    def test_disable_client_pointer_master(self, xserver, xi_xclient):
+        """
+        Disabling a master through its "Device Enabled" property frees its
+        sprite. A client that had it as client pointer kept it, so core
+        pointer requests read the freed (NULL) sprite.
+        """
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        xi_xclient.send_request(xi.XIAddMasterRequest(opcode=opcode, name=b"cptr"))
+
+        # find the new master pointer: use 1 (XIMasterPointer), name "cptr pointer"
+        master = None
+        for deviceid in range(4, 64):
+            xi_xclient.send_request(
+                xi.XIQueryDeviceRequest(opcode=opcode, deviceid=deviceid)
+            )
+            resp = xi_xclient.recv_response(timeout=5.0)
+            if not isinstance(resp, X11Reply):
+                continue
+            use, name_len = struct.unpack_from("<H4xH", resp.data, 34)
+            if use == 1 and resp.data[44 : 44 + name_len] == b"cptr pointer":
+                master = deviceid
+                break
+        assert master is not None, "New master pointer not found"
+
+        xi_xclient.send_request(
+            xi.XISetClientPointerRequest(opcode=opcode, deviceid=master)
+        )
+        enabled = xi_xclient.intern_atom("Device Enabled")
+        integer = xi_xclient.intern_atom("INTEGER")
+        xi_xclient.send_request(
+            xi.XIChangePropertyRequest(
+                opcode=opcode,
+                deviceid=master,
+                property_atom=enabled,
+                type_atom=integer,
+                format=8,
+                data=b"\x00",
+            )
+        )
+
+        # Core QueryPointer uses the client pointer
+        # Without the fix: SIGSEGV on the NULL sprite in ProcQueryPointer
+        xi_xclient.send_request(
+            struct.pack("<BxHI", 38, 2, xi_xclient.root_window)
+        )
+        resp = xi_xclient.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+        assert xserver.is_alive, "Server crashed"
