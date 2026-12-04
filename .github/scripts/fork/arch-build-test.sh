@@ -28,7 +28,8 @@ build)
 test)
     # A group passes only on exit 0 with " Pass" and no " FAIL". Superseded: test/tests-common.c
     # exited 0 when a group died from an assert after an earlier test in it passed; it now
-    # exits 128 + the signal, and the " FAIL" check stays as a second guard.
+    # exits 1 (upstream 086fcb472; the fork's own fix exited 128 + the signal until the merge
+    # of ac87c142b), and the " FAIL" check stays as a second guard.
     bad= ; fixed=
     echo '| Group | Result |' > tests.md; echo '|---|---|' >> tests.md
     for g in $(grep -oP '^\s*run_test\(\K\w+' test/tests.c); do
