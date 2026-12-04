@@ -185,13 +185,9 @@ static void logging_format(void)
 
     xorgLogVerbosity = -1;
 
-    /* set up buf to contain "....end....." (1023 chars). LogMessageVerb() puts
-     * the "(EE) " header and the message in one 1024-byte buffer, so the
-     * message keeps 1018 chars and its last one becomes '\n': "end" sits
-     * just there, so a correctly truncated line ends in "en\n". */
+    /* set up buf to contain ".....end" */
     memset(buf, '.', sizeof(buf));
-    buf[sizeof(buf) - 1] = '\0';
-    memcpy(&buf[sizeof(buf) - 4 - strlen("(EE) ")], "end", 3);
+    strcpy(&buf[sizeof(buf) - 4], "end");
 
     fname = (char*)LogInit(log_file_path, NULL);
     assert(fname != NULL);
@@ -212,15 +208,20 @@ static void logging_format(void)
     read_log_msg(logmsg);
     assert(strcmp(logmsg, "(EE) test message\n") == 0);
 
-    /* long buf is truncated to "....en\n" */
+    /* long buf is truncated to fill the 1024-byte log buffer, header
+     * included, and still ends with a newline */
     LogMessageVerb(X_ERROR, 1, buf);
     read_log_msg(logmsg);
-    assert(strcmp(&logmsg[strlen(logmsg) - 3], "en\n") == 0);
+    assert(strlen(logmsg) == sizeof(buf) - 1);
+    assert(strncmp(logmsg, "(EE) ...", 8) == 0);
+    assert(strcmp(&logmsg[strlen(logmsg) - 2], ".\n") == 0);
 
     /* same thing, this time as string substitution */
     LogMessageVerb(X_ERROR, 1, "%s", buf);
     read_log_msg(logmsg);
-    assert(strcmp(&logmsg[strlen(logmsg) - 3], "en\n") == 0);
+    assert(strlen(logmsg) == sizeof(buf) - 1);
+    assert(strncmp(logmsg, "(EE) ...", 8) == 0);
+    assert(strcmp(&logmsg[strlen(logmsg) - 2], ".\n") == 0);
 
     /* strings containing placeholders should just work */
     LogMessageVerb(X_ERROR, 1, "%s\n", str);
