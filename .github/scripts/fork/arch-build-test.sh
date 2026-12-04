@@ -7,8 +7,10 @@
 #   arch-build-test.sh test   run each unit-test group; writes tests.md; fails on a new failure
 set -euo pipefail
 
-# Groups that fail on master today; reported, but they do not fail the run.
-KNOWN_FAILURES="protocol_xigetselectedevents_test protocol_xipassivegrabdevice_test protocol_eventconvert_test"
+# Groups that fail on master today; reported, but they do not fail the run. Space-separated.
+# Superseded: listed protocol_xigetselectedevents_test, protocol_xipassivegrabdevice_test and
+# protocol_eventconvert_test until the merge of upstream ac87c142b made them pass.
+KNOWN_FAILURES=""
 
 case "${1:-}" in
 deps)
