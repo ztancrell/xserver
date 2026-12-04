@@ -23,8 +23,6 @@ env:
   UPSTREAM: https://github.com/X11Libre/xserver.git
   GH_TOKEN: ${{ github.token }}
   REPO: ${{ github.repository }}
-  # Groups that fail on master today; reported, but they do not fail the job.
-  KNOWN_FAILURES: protocol_xigetselectedevents_test protocol_xipassivegrabdevice_test protocol_eventconvert_test
 jobs:
   merge:
     # Only in a ztancrell fork, on its master: never runs in X11Libre or any other copy of this file.
@@ -87,45 +85,16 @@ jobs:
           fi
       - name: Install build dependencies (PKGBUILD makedepends + depends)
         if: steps.new.outputs.go
-        run: |
-          pacman -S --noconfirm --needed meson dbus libbsd libdrm libepoxy libglvnd libpciaccess libtirpc \
-            libxau libxcvt libxdmcp libxfont2 libxshmfence nettle pixman systemd-libs xkeyboard-config \
-            xorg-setxkbmap xorg-xkbcomp mesa xorg-util-macros xorgproto libx11 libxkbfile libxres systemd \
-            xorg-font-util xtrans
+        run: .github/scripts/fork/arch-build-test.sh deps
       - name: Build
         id: build
         if: steps.new.outputs.go
-        run: |
-          # zpt-artix's PKGBUILD options, except tests=true.
-          arch-meson . build -D xorg=true -D glamor=true -D udev=true -D systemd_logind=true \
-            -D seatd_libseat=false -D xvfb=false -D xnest=false -D suid_wrapper=false \
-            -D legacy_nvidia_padding=false -D xkb_dir=/usr/share/X11/xkb -D xkb_output_dir=/var/lib/xkb \
-            -D tests=true
-          meson compile -C build
+        run: .github/scripts/fork/arch-build-test.sh build
       - name: Unit tests, one group at a time
         id: test
         if: steps.new.outputs.go
-        run: |
-          # A group passes only on exit 0 with " Pass" and no " FAIL". Superseded: test/tests-common.c
-          # exited 0 when a group died from an assert after an earlier test in it passed; it now
-          # exits 128 + the signal, and the " FAIL" check stays as a second guard.
-          bad= ; fixed=
-          echo '| Group | Result |' > tests.md; echo '|---|---|' >> tests.md
-          for g in $(grep -oP '^\s*run_test\(\K\w+' test/tests.c); do
-            rc=0; out=$(cd build && XLIBRE_TEST=$g timeout 300 ./test/tests 2>&1) || rc=$?
-            if [ $rc -ne 0 ] || grep -q ' FAIL' <<<"$out"; then r=fail
-            elif grep -q ' Pass' <<<"$out"; then r=pass
-            else r='not built'; fi
-            known=; [[ " $KNOWN_FAILURES " == *" $g "* ]] && known=1
-            if [ "$r" = fail ] && [ -n "$known" ]; then r='fail (known)'
-            elif [ "$r" = fail ]; then bad="$bad $g"; echo "::group::$g output"; tail -30 <<<"$out"; echo '::endgroup::'
-            elif [ "$r" = pass ] && [ -n "$known" ]; then r='pass (known failure now passes)'; fixed="$fixed $g"; fi
-            echo "| $g | $r |" >> tests.md
-          done
-          [ -z "$fixed" ] || echo "Known failures that now pass:$fixed" >> tests.md
-          [ -z "$bad" ] || echo "New failures:$bad" >> tests.md
-          cat tests.md
-          [ -z "$bad" ]
+        # Writes tests.md for the PR body; known failures are listed in the script.
+        run: .github/scripts/fork/arch-build-test.sh test
       - name: Push upstream-merge and open or update the PR
         if: always() && steps.new.outputs.go && steps.build.outcome != 'skipped'
         run: |

@@ -1,0 +1,40 @@
+# Homestead fork only: the fork's push CI, in place of upstream's build-xserver.yml (disabled in
+# this fork: ~20 OS jobs on every push to every branch). One Arch build of the server as zpt-artix
+# packages it, plus the unit-test groups. Runs on push to master (not for docs-only pushes), weekly,
+# and by hand. Never runs in X11Libre or any other copy of this file.
+name: fork-ci
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+      - '**.man'
+      - 'doc/**.xml'
+  schedule:
+    - cron: '41 4 * * 0'  # Sundays
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  arch:
+    if: github.repository_owner == 'ztancrell'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: .github/scripts/fork/arch-build-test.sh deps
+      - name: Build
+        run: .github/scripts/fork/arch-build-test.sh build
+      - name: Unit tests, one group at a time
+        run: |
+          rc=0; .github/scripts/fork/arch-build-test.sh test || rc=$?
+          cat tests.md >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
