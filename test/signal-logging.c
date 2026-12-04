@@ -185,9 +185,13 @@ static void logging_format(void)
 
     xorgLogVerbosity = -1;
 
-    /* set up buf to contain ".....end" */
+    /* set up buf to contain "....end....." (1023 chars). LogMessageVerb() puts
+     * the "(EE) " header and the message in one 1024-byte buffer, so the
+     * message keeps 1018 chars and its last one becomes '\n': "end" sits
+     * just there, so a correctly truncated line ends in "en\n". */
     memset(buf, '.', sizeof(buf));
-    strcpy(&buf[sizeof(buf) - 4], "end");
+    buf[sizeof(buf) - 1] = '\0';
+    memcpy(&buf[sizeof(buf) - 4 - strlen("(EE) ")], "end", 3);
 
     fname = (char*)LogInit(log_file_path, NULL);
     assert(fname != NULL);
