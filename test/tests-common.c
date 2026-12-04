@@ -45,20 +45,18 @@ run_test_in_child(const testfunc_t* (*suite)(void), const char *funcname)
 
     while (*func)
     {
+        /* or the child prints the unflushed output again when it exits */
+        fflush(stdout);
         cpid = fork();
         if (cpid) {
             waitpid(cpid, &csts, 0);
-            /* A test killed by a signal (an assert) fails with 128 + the signal, as a
-             * shell reports it; exit_code may still hold 0 from the test before it. */
-            if (!WIFEXITED(csts)) {
-                exit_code = WIFSIGNALED(csts) ? 128 + WTERMSIG(csts) : 1;
+            if (!WIFEXITED(csts))
                 goto child_failed;
-            }
             exit_code = WEXITSTATUS(csts);
             if (exit_code != 0) {
     child_failed:
                 printf(" FAIL\n");
-                exit(exit_code);
+                exit(EXIT_FAILURE);
             }
         } else {
             testfunc_t f = *func;
