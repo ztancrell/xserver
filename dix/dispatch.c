@@ -629,8 +629,18 @@ int DoCreateWindowReq(ClientPtr client, xCreateWindowReq *stuff, XID *xids)
 int
 ProcCreateWindow(ClientPtr client)
 {
-    REQUEST(xCreateWindowReq);
-    REQUEST_AT_LEAST_SIZE(xCreateWindowReq);
+    X_REQUEST_HEAD_AT_LEAST(xCreateWindowReq);
+    X_REQUEST_FIELD_CARD32(wid);
+    X_REQUEST_FIELD_CARD32(parent);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+    X_REQUEST_FIELD_CARD16(borderWidth);
+    X_REQUEST_FIELD_CARD16(class);
+    X_REQUEST_FIELD_CARD32(visual);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
 
     int len = client->req_len - bytes_to_int32(sizeof(xCreateWindowReq));
     if (Ones(stuff->mask) != len)
@@ -1166,7 +1176,9 @@ ProcOpenFont(ClientPtr client)
 {
     int err;
 
-    REQUEST(xOpenFontReq);
+    X_REQUEST_HEAD_AT_LEAST(xOpenFontReq);
+    X_REQUEST_FIELD_CARD32(fid);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
     REQUEST_FIXED_SIZE(xOpenFontReq, stuff->nbytes);
     client->errorValue = stuff->fid;
@@ -1352,11 +1364,14 @@ ProcCreatePixmap(ClientPtr client)
     PixmapPtr pMap;
     DrawablePtr pDraw;
 
-    REQUEST(xCreatePixmapReq);
+    X_REQUEST_HEAD_STRUCT(xCreatePixmapReq);
+    X_REQUEST_FIELD_CARD32(pid);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
     DepthPtr pDepth;
     int rc;
 
-    REQUEST_SIZE_MATCH(xCreatePixmapReq);
     client->errorValue = stuff->pid;
     LEGAL_NEW_RESOURCE(stuff->pid, client);
 
@@ -1444,9 +1459,12 @@ ProcCreateGC(ClientPtr client)
     DrawablePtr pDraw;
     unsigned len;
 
-    REQUEST(xCreateGCReq);
+    X_REQUEST_HEAD_AT_LEAST(xCreateGCReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
 
-    REQUEST_AT_LEAST_SIZE(xCreateGCReq);
     client->errorValue = stuff->gc;
     LEGAL_NEW_RESOURCE(stuff->gc, client);
     rc = dixLookupDrawable(&pDraw, stuff->drawable, client, 0,
@@ -1494,8 +1512,10 @@ ProcCopyGC(ClientPtr client)
     GCPtr pGC;
     int result;
 
-    REQUEST(xCopyGCReq);
-    REQUEST_SIZE_MATCH(xCopyGCReq);
+    X_REQUEST_HEAD_STRUCT(xCopyGCReq);
+    X_REQUEST_FIELD_CARD32(srcGC);
+    X_REQUEST_FIELD_CARD32(dstGC);
+    X_REQUEST_FIELD_CARD32(mask);
 
     result = dixLookupGC(&pGC, stuff->srcGC, client, DixGetAttrAccess);
     if (result != Success)
@@ -1518,7 +1538,10 @@ ProcSetDashes(ClientPtr client)
     GCPtr pGC;
     int result;
 
-    REQUEST(xSetDashesReq);
+    X_REQUEST_HEAD_AT_LEAST(xSetDashesReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(dashOffset);
+    X_REQUEST_FIELD_CARD16(nDashes);
 
     REQUEST_FIXED_SIZE(xSetDashesReq, stuff->nDashes);
     if (stuff->nDashes == 0) {
@@ -1586,11 +1609,15 @@ ProcFreeGC(ClientPtr client)
 int
 ProcClearToBackground(ClientPtr client)
 {
-    REQUEST(xClearAreaReq);
+    X_REQUEST_HEAD_STRUCT(xClearAreaReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
     WindowPtr pWin;
     int rc;
 
-    REQUEST_SIZE_MATCH(xClearAreaReq);
     rc = dixLookupWindow(&pWin, stuff->window, client, DixWriteAccess);
     if (rc != Success)
         return rc;
@@ -1660,11 +1687,19 @@ ProcCopyArea(ClientPtr client)
     DrawablePtr pSrc;
     GCPtr pGC;
 
-    REQUEST(xCopyAreaReq);
+    X_REQUEST_HEAD_STRUCT(xCopyAreaReq);
+    X_REQUEST_FIELD_CARD32(srcDrawable);
+    X_REQUEST_FIELD_CARD32(dstDrawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(srcX);
+    X_REQUEST_FIELD_CARD16(srcY);
+    X_REQUEST_FIELD_CARD16(dstX);
+    X_REQUEST_FIELD_CARD16(dstY);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
     RegionPtr pRgn;
     int rc;
 
-    REQUEST_SIZE_MATCH(xCopyAreaReq);
 
     VALIDATE_DRAWABLE_AND_GC(stuff->dstDrawable, pDst, DixWriteAccess);
     if (stuff->dstDrawable != stuff->srcDrawable) {
@@ -2237,9 +2272,13 @@ DoGetImage(ClientPtr client, int format, Drawable drawable,
 int
 ProcGetImage(ClientPtr client)
 {
-    REQUEST(xGetImageReq);
-
-    REQUEST_SIZE_MATCH(xGetImageReq);
+    X_REQUEST_HEAD_STRUCT(xGetImageReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+    X_REQUEST_FIELD_CARD32(planeMask);
 
     return DoGetImage(client, stuff->format, stuff->drawable,
                       stuff->x, stuff->y,
@@ -2279,7 +2318,11 @@ ProcImageText8(ClientPtr client)
     DrawablePtr pDraw;
     GCPtr pGC;
 
-    REQUEST(xImageTextReq);
+    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
 
     REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars);
     VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
@@ -2298,7 +2341,11 @@ ProcImageText16(ClientPtr client)
     DrawablePtr pDraw;
     GCPtr pGC;
 
-    REQUEST(xImageTextReq);
+    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
 
     REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars << 1);
     VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
@@ -2320,10 +2367,11 @@ ProcCreateColormap(ClientPtr client)
     WindowPtr pWin;
     ScreenPtr pScreen;
 
-    REQUEST(xCreateColormapReq);
+    X_REQUEST_HEAD_STRUCT(xCreateColormapReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(visual);
     int i, result;
-
-    REQUEST_SIZE_MATCH(xCreateColormapReq);
 
     if ((stuff->alloc != AllocNone) && (stuff->alloc != AllocAll)) {
         client->errorValue = stuff->alloc;
@@ -2559,7 +2607,9 @@ ProcAllocNamedColor(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xAllocNamedColorReq);
+    X_REQUEST_HEAD_AT_LEAST(xAllocNamedColorReq);
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
     REQUEST_FIXED_SIZE(xAllocNamedColorReq, stuff->nbytes);
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
@@ -2679,9 +2729,13 @@ ProcAllocColorPlanes(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xAllocColorPlanesReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorPlanesReq);
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD16(colors);
+    X_REQUEST_FIELD_CARD16(red);
+    X_REQUEST_FIELD_CARD16(green);
+    X_REQUEST_FIELD_CARD16(blue);
 
-    REQUEST_SIZE_MATCH(xAllocColorPlanesReq);
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixAddAccess);
     if (rc == Success) {
@@ -2745,9 +2799,10 @@ ProcFreeColors(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xFreeColorsReq);
-
-    REQUEST_AT_LEAST_SIZE(xFreeColorsReq);
+    X_REQUEST_HEAD_AT_LEAST(xFreeColorsReq);
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD32(planeMask);
+    X_REQUEST_REST_CARD32();
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixRemoveAccess);
     if (rc == Success) {
@@ -2771,9 +2826,9 @@ ProcStoreColors(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xStoreColorsReq);
+    X_REQUEST_HEAD_AT_LEAST(xStoreColorsReq);
+    X_REQUEST_FIELD_CARD32(cmap);
 
-    REQUEST_AT_LEAST_SIZE(xStoreColorsReq);
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixWriteAccess);
     if (rc == Success) {
@@ -2783,6 +2838,10 @@ ProcStoreColors(ClientPtr client)
         if (count % sizeof(xColorItem))
             return BadLength;
         count /= sizeof(xColorItem);
+        if (client->swapped) {
+            for (int i = 0; i < count; i++)
+                SwapColorItem(&((xColorItem *) &stuff[1])[i]);
+        }
         return StoreColors(pcmp, count, (xColorItem *) &stuff[1], client);
     }
     else {
@@ -2797,7 +2856,10 @@ ProcStoreNamedColor(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xStoreNamedColorReq);
+    X_REQUEST_HEAD_AT_LEAST(xStoreNamedColorReq);
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD32(pixel);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
     REQUEST_FIXED_SIZE(xStoreNamedColorReq, stuff->nbytes);
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
