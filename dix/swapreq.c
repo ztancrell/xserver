@@ -93,25 +93,6 @@ SwapShorts(short *list, unsigned long count)
 }
 
 int _X_COLD
-SProcCreateWindow(ClientPtr client)
-{
-    REQUEST(xCreateWindowReq);
-    REQUEST_AT_LEAST_SIZE(xCreateWindowReq);
-    swapl(&stuff->wid);
-    swapl(&stuff->parent);
-    swaps(&stuff->x);
-    swaps(&stuff->y);
-    swaps(&stuff->width);
-    swaps(&stuff->height);
-    swaps(&stuff->borderWidth);
-    swaps(&stuff->class);
-    swapl(&stuff->visual);
-    swapl(&stuff->mask);
-    SwapRestL(stuff);
-    return ((*ProcVector[X_CreateWindow]) (client));
-}
-
-int _X_COLD
 SProcChangeWindowAttributes(ClientPtr client)
 {
     REQUEST(xChangeWindowAttributesReq);
@@ -147,47 +128,6 @@ SProcConfigureWindow(ClientPtr client)
 }
 
 int _X_COLD
-SProcConvertSelection(ClientPtr client)
-{
-    REQUEST(xConvertSelectionReq);
-    REQUEST_SIZE_MATCH(xConvertSelectionReq);
-    swapl(&stuff->requestor);
-    swapl(&stuff->selection);
-    swapl(&stuff->target);
-    swapl(&stuff->property);
-    swapl(&stuff->time);
-    return ((*ProcVector[X_ConvertSelection]) (client));
-}
-
-int _X_COLD
-SProcSendEvent(ClientPtr client)
-{
-    xEvent eventT = { .u.u.type = 0 };
-    EventSwapPtr proc;
-
-    REQUEST(xSendEventReq);
-    REQUEST_SIZE_MATCH(xSendEventReq);
-    swapl(&stuff->destination);
-    swapl(&stuff->eventMask);
-
-    /* Generic events can have variable size, but SendEvent request holds
-       exactly 32B of event data. */
-    if (stuff->event.u.u.type == GenericEvent) {
-        client->errorValue = stuff->event.u.u.type;
-        return BadValue;
-    }
-
-    /* Swap event */
-    proc = EventSwapVector[stuff->event.u.u.type & 0177];
-    if (!proc || proc == NotImplemented)        /* no swapping proc; invalid event type? */
-        return BadValue;
-    (*proc) (&stuff->event, &eventT);
-    stuff->event = eventT;
-
-    return ((*ProcVector[X_SendEvent]) (client));
-}
-
-int _X_COLD
 SProcUngrabButton(ClientPtr client)
 {
     REQUEST(xUngrabButtonReq);
@@ -219,16 +159,6 @@ SProcGrabKeyboard(ClientPtr client)
 }
 
 int _X_COLD
-SProcGrabKey(ClientPtr client)
-{
-    REQUEST(xGrabKeyReq);
-    REQUEST_SIZE_MATCH(xGrabKeyReq);
-    swapl(&stuff->grabWindow);
-    swaps(&stuff->modifiers);
-    return ((*ProcVector[X_GrabKey]) (client));
-}
-
-int _X_COLD
 SProcUngrabKey(ClientPtr client)
 {
     REQUEST(xUngrabKeyReq);
@@ -236,17 +166,6 @@ SProcUngrabKey(ClientPtr client)
     swapl(&stuff->grabWindow);
     swaps(&stuff->modifiers);
     return ((*ProcVector[X_UngrabKey]) (client));
-}
-
-int _X_COLD
-SProcGetMotionEvents(ClientPtr client)
-{
-    REQUEST(xGetMotionEventsReq);
-    REQUEST_SIZE_MATCH(xGetMotionEventsReq);
-    swapl(&stuff->window);
-    swapl(&stuff->start);
-    swapl(&stuff->stop);
-    return ((*ProcVector[X_GetMotionEvents]) (client));
 }
 
 int _X_COLD
@@ -262,22 +181,6 @@ SProcTranslateCoords(ClientPtr client)
 }
 
 int _X_COLD
-SProcWarpPointer(ClientPtr client)
-{
-    REQUEST(xWarpPointerReq);
-    REQUEST_SIZE_MATCH(xWarpPointerReq);
-    swapl(&stuff->srcWid);
-    swapl(&stuff->dstWid);
-    swaps(&stuff->srcX);
-    swaps(&stuff->srcY);
-    swaps(&stuff->srcWidth);
-    swaps(&stuff->srcHeight);
-    swaps(&stuff->dstX);
-    swaps(&stuff->dstY);
-    return ((*ProcVector[X_WarpPointer]) (client));
-}
-
-int _X_COLD
 SProcSetInputFocus(ClientPtr client)
 {
     REQUEST(xSetInputFocusReq);
@@ -285,16 +188,6 @@ SProcSetInputFocus(ClientPtr client)
     swapl(&stuff->focus);
     swapl(&stuff->time);
     return ((*ProcVector[X_SetInputFocus]) (client));
-}
-
-int _X_COLD
-SProcOpenFont(ClientPtr client)
-{
-    REQUEST(xOpenFontReq);
-    REQUEST_AT_LEAST_SIZE(xOpenFontReq);
-    swapl(&stuff->fid);
-    swaps(&stuff->nbytes);
-    return ((*ProcVector[X_OpenFont]) (client));
 }
 
 int _X_COLD
@@ -327,30 +220,6 @@ SProcSetFontPath(ClientPtr client)
 }
 
 int _X_COLD
-SProcCreatePixmap(ClientPtr client)
-{
-    REQUEST(xCreatePixmapReq);
-    REQUEST_SIZE_MATCH(xCreatePixmapReq);
-    swapl(&stuff->pid);
-    swapl(&stuff->drawable);
-    swaps(&stuff->width);
-    swaps(&stuff->height);
-    return ((*ProcVector[X_CreatePixmap]) (client));
-}
-
-int _X_COLD
-SProcCreateGC(ClientPtr client)
-{
-    REQUEST(xCreateGCReq);
-    REQUEST_AT_LEAST_SIZE(xCreateGCReq);
-    swapl(&stuff->gc);
-    swapl(&stuff->drawable);
-    swapl(&stuff->mask);
-    SwapRestL(stuff);
-    return ((*ProcVector[X_CreateGC]) (client));
-}
-
-int _X_COLD
 SProcChangeGC(ClientPtr client)
 {
     REQUEST(xChangeGCReq);
@@ -359,28 +228,6 @@ SProcChangeGC(ClientPtr client)
     swapl(&stuff->mask);
     SwapRestL(stuff);
     return ((*ProcVector[X_ChangeGC]) (client));
-}
-
-int _X_COLD
-SProcCopyGC(ClientPtr client)
-{
-    REQUEST(xCopyGCReq);
-    REQUEST_SIZE_MATCH(xCopyGCReq);
-    swapl(&stuff->srcGC);
-    swapl(&stuff->dstGC);
-    swapl(&stuff->mask);
-    return ((*ProcVector[X_CopyGC]) (client));
-}
-
-int _X_COLD
-SProcSetDashes(ClientPtr client)
-{
-    REQUEST(xSetDashesReq);
-    REQUEST_AT_LEAST_SIZE(xSetDashesReq);
-    swapl(&stuff->gc);
-    swaps(&stuff->dashOffset);
-    swaps(&stuff->nDashes);
-    return ((*ProcVector[X_SetDashes]) (client));
 }
 
 int _X_COLD
@@ -393,36 +240,6 @@ SProcSetClipRectangles(ClientPtr client)
     swaps(&stuff->yOrigin);
     SwapRestS(stuff);
     return ((*ProcVector[X_SetClipRectangles]) (client));
-}
-
-int _X_COLD
-SProcClearToBackground(ClientPtr client)
-{
-    REQUEST(xClearAreaReq);
-    REQUEST_SIZE_MATCH(xClearAreaReq);
-    swapl(&stuff->window);
-    swaps(&stuff->x);
-    swaps(&stuff->y);
-    swaps(&stuff->width);
-    swaps(&stuff->height);
-    return ((*ProcVector[X_ClearArea]) (client));
-}
-
-int _X_COLD
-SProcCopyArea(ClientPtr client)
-{
-    REQUEST(xCopyAreaReq);
-    REQUEST_SIZE_MATCH(xCopyAreaReq);
-    swapl(&stuff->srcDrawable);
-    swapl(&stuff->dstDrawable);
-    swapl(&stuff->gc);
-    swaps(&stuff->srcX);
-    swaps(&stuff->srcY);
-    swaps(&stuff->dstX);
-    swaps(&stuff->dstY);
-    swaps(&stuff->width);
-    swaps(&stuff->height);
-    return ((*ProcVector[X_CopyArea]) (client));
 }
 
 /* cannot use SProcPoly for this one, because xFillPolyReq
@@ -455,45 +272,6 @@ SProcPutImage(ClientPtr client)
 }
 
 int _X_COLD
-SProcGetImage(ClientPtr client)
-{
-    REQUEST(xGetImageReq);
-    REQUEST_SIZE_MATCH(xGetImageReq);
-    swapl(&stuff->drawable);
-    swaps(&stuff->x);
-    swaps(&stuff->y);
-    swaps(&stuff->width);
-    swaps(&stuff->height);
-    swapl(&stuff->planeMask);
-    return ((*ProcVector[X_GetImage]) (client));
-}
-
-/* ProcImageText used for both ImageText8 and ImageText16 */
-
-int _X_COLD
-SProcImageText(ClientPtr client)
-{
-    REQUEST(xImageTextReq);
-    REQUEST_AT_LEAST_SIZE(xImageTextReq);
-    swapl(&stuff->drawable);
-    swapl(&stuff->gc);
-    swaps(&stuff->x);
-    swaps(&stuff->y);
-    return ((*ProcVector[stuff->reqType]) (client));
-}
-
-int _X_COLD
-SProcCreateColormap(ClientPtr client)
-{
-    REQUEST(xCreateColormapReq);
-    REQUEST_SIZE_MATCH(xCreateColormapReq);
-    swapl(&stuff->mid);
-    swapl(&stuff->window);
-    swapl(&stuff->visual);
-    return ((*ProcVector[X_CreateColormap]) (client));
-}
-
-int _X_COLD
 SProcCopyColormapAndFree(ClientPtr client)
 {
     REQUEST(xCopyColormapAndFreeReq);
@@ -501,16 +279,6 @@ SProcCopyColormapAndFree(ClientPtr client)
     swapl(&stuff->mid);
     swapl(&stuff->srcCmap);
     return ((*ProcVector[X_CopyColormapAndFree]) (client));
-}
-
-int _X_COLD
-SProcAllocNamedColor(ClientPtr client)
-{
-    REQUEST(xAllocNamedColorReq);
-    REQUEST_AT_LEAST_SIZE(xAllocNamedColorReq);
-    swapl(&stuff->cmap);
-    swaps(&stuff->nbytes);
-    return ((*ProcVector[X_AllocNamedColor]) (client));
 }
 
 int _X_COLD
@@ -524,30 +292,6 @@ SProcAllocColorCells(ClientPtr client)
     return ((*ProcVector[X_AllocColorCells]) (client));
 }
 
-int _X_COLD
-SProcAllocColorPlanes(ClientPtr client)
-{
-    REQUEST(xAllocColorPlanesReq);
-    REQUEST_SIZE_MATCH(xAllocColorPlanesReq);
-    swapl(&stuff->cmap);
-    swaps(&stuff->colors);
-    swaps(&stuff->red);
-    swaps(&stuff->green);
-    swaps(&stuff->blue);
-    return ((*ProcVector[X_AllocColorPlanes]) (client));
-}
-
-int _X_COLD
-SProcFreeColors(ClientPtr client)
-{
-    REQUEST(xFreeColorsReq);
-    REQUEST_AT_LEAST_SIZE(xFreeColorsReq);
-    swapl(&stuff->cmap);
-    swapl(&stuff->planeMask);
-    SwapRestL(stuff);
-    return ((*ProcVector[X_FreeColors]) (client));
-}
-
 void _X_COLD
 SwapColorItem(xColorItem * pItem)
 {
@@ -555,31 +299,6 @@ SwapColorItem(xColorItem * pItem)
     swaps(&pItem->red);
     swaps(&pItem->green);
     swaps(&pItem->blue);
-}
-
-int _X_COLD
-SProcStoreColors(ClientPtr client)
-{
-    xColorItem *pItem;
-
-    REQUEST(xStoreColorsReq);
-    REQUEST_AT_LEAST_SIZE(xStoreColorsReq);
-    swapl(&stuff->cmap);
-    pItem = (xColorItem *) &stuff[1];
-    for (long count = ((client->req_len << 2) - sizeof(xStoreColorsReq)) / sizeof(xColorItem); --count >= 0;)
-        SwapColorItem(pItem++);
-    return ((*ProcVector[X_StoreColors]) (client));
-}
-
-int _X_COLD
-SProcStoreNamedColor(ClientPtr client)
-{
-    REQUEST(xStoreNamedColorReq);
-    REQUEST_AT_LEAST_SIZE(xStoreNamedColorReq);
-    swapl(&stuff->cmap);
-    swapl(&stuff->pixel);
-    swaps(&stuff->nbytes);
-    return ((*ProcVector[X_StoreNamedColor]) (client));
 }
 
 int _X_COLD
@@ -602,21 +321,6 @@ SProcCreateCursor(ClientPtr client)
 }
 
 int _X_COLD
-SProcRecolorCursor(ClientPtr client)
-{
-    REQUEST(xRecolorCursorReq);
-    REQUEST_SIZE_MATCH(xRecolorCursorReq);
-    swapl(&stuff->cursor);
-    swaps(&stuff->foreRed);
-    swaps(&stuff->foreGreen);
-    swaps(&stuff->foreBlue);
-    swaps(&stuff->backRed);
-    swaps(&stuff->backGreen);
-    swaps(&stuff->backBlue);
-    return ((*ProcVector[X_RecolorCursor]) (client));
-}
-
-int _X_COLD
 SProcQueryBestSize(ClientPtr client)
 {
     REQUEST(xQueryBestSizeReq);
@@ -628,15 +332,6 @@ SProcQueryBestSize(ClientPtr client)
 }
 
 int _X_COLD
-SProcChangeKeyboardMapping(ClientPtr client)
-{
-    REQUEST(xChangeKeyboardMappingReq);
-    REQUEST_AT_LEAST_SIZE(xChangeKeyboardMappingReq);
-    SwapRestL(stuff);
-    return ((*ProcVector[X_ChangeKeyboardMapping]) (client));
-}
-
-int _X_COLD
 SProcChangeKeyboardControl(ClientPtr client)
 {
     REQUEST(xChangeKeyboardControlReq);
@@ -644,17 +339,6 @@ SProcChangeKeyboardControl(ClientPtr client)
     swapl(&stuff->mask);
     SwapRestL(stuff);
     return ((*ProcVector[X_ChangeKeyboardControl]) (client));
-}
-
-int _X_COLD
-SProcChangePointerControl(ClientPtr client)
-{
-    REQUEST(xChangePointerControlReq);
-    REQUEST_SIZE_MATCH(xChangePointerControlReq);
-    swaps(&stuff->accelNum);
-    swaps(&stuff->accelDenum);
-    swaps(&stuff->threshold);
-    return ((*ProcVector[X_ChangePointerControl]) (client));
 }
 
 int _X_COLD
