@@ -38,3 +38,32 @@ jobs:
           rc=0; .github/scripts/fork/arch-build-test.sh test || rc=$?
           cat tests.md >> "$GITHUB_STEP_SUMMARY"
           exit $rc
+
+  # Upstream's workflows stay in the tree unedited, and GitHub enables a workflow file that an
+  # upstream merge adds. This job disables any active workflow not on the fork's allowlist and
+  # logs each one. No checkout: it only talks to the Actions API (a few seconds).
+  disable-stray-workflows:
+    if: github.repository_owner == 'ztancrell' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ALLOW: .github/workflows/fork-ci.yml .github/workflows/upstream-merge.yml
+    steps:
+      - name: Disable active workflows not on the allowlist
+        shell: bash
+        run: |
+          active=$(gh workflow list --all --limit 200 --json id,path,state \
+                     --jq '.[] | select(.state == "active") | "\(.id) \(.path)"')
+          n=0
+          while read -r id path; do
+            [ -n "$id" ] || continue
+            case " $ALLOW " in *" $path "*) continue ;; esac
+            echo "Disabling $path (id $id)"
+            gh workflow disable "$id" || echo "::warning::could not disable $path"
+            n=$((n + 1))
+          done <<< "$active"
+          echo "Stray workflows disabled: $n"
