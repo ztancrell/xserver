@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 45
     container: archlinux:base-devel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install build dependencies
         run: .github/scripts/fork/arch-build-test.sh deps
       - name: Build

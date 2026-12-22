@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Install git and gh
         run: pacman -Syu --noconfirm --needed git github-cli
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: master
           fetch-depth: 0
