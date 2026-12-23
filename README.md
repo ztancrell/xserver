@@ -1,5 +1,7 @@
 # XLibre Xserver
 
+> *AI-assisted*: my changes in this fork. I direct, test and ship; AI helps with the work. [My other projects and their tags](https://github.com/ztancrell)
+
 [![GetMerged Scorecard](https://getmerged.abhishekco.de/api/badge/X11Libre/xserver)](https://getmerged.abhishekco.de/X11Libre/xserver)
 
 
