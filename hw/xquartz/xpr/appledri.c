@@ -98,11 +98,9 @@ ProcAppleDRIQueryVersion(register ClientPtr client)
         .patchVersion = SERVER_APPLEDRI_PATCH_VERSION,
     };
 
-    if (client->swapped) {
-        swaps(&reply.majorVersion);
-        swaps(&reply.minorVersion);
-        swapl(&reply.patchVersion);
-    }
+    X_REPLY_FIELD_CARD16(majorVersion);
+    X_REPLY_FIELD_CARD16(minorVersion);
+    X_REPLY_FIELD_CARD32(patchVersion);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -160,9 +158,7 @@ ProcAppleDRIAuthConnection(register ClientPtr client)
         reply.authenticated = 0;
     }
 
-    if (client->swapped) {
-        swapl(&reply.authenticated); /* Yes, this is a CARD32 ... sigh */
-    }
+    X_REPLY_FIELD_CARD32(authenticated);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -222,11 +218,9 @@ ProcAppleDRICreateSurface(ClientPtr client)
         .uid = sid,
     };
 
-    if (client->swapped) {
-        swapl(&reply.key_0);
-        swapl(&reply.key_1);
-        swapl(&reply.uid);
-    }
+    X_REPLY_FIELD_CARD32(key_0);
+    X_REPLY_FIELD_CARD32(key_1);
+    X_REPLY_FIELD_CARD32(uid);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -310,14 +304,12 @@ ProcAppleDRICreatePixmap(ClientPtr client)
         .size = pitch * height,
     };
 
-    if (client->swapped) {
-        swapl(&reply.stringLength);
-        swapl(&reply.width);
-        swapl(&reply.height);
-        swapl(&reply.pitch);
-        swapl(&reply.bpp);
-        swapl(&reply.size);
-    }
+    X_REPLY_FIELD_CARD32(stringLength);
+    X_REPLY_FIELD_CARD32(width);
+    X_REPLY_FIELD_CARD32(height);
+    X_REPLY_FIELD_CARD32(pitch);
+    X_REPLY_FIELD_CARD32(bpp);
+    X_REPLY_FIELD_CARD32(size);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }

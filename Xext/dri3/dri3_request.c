@@ -301,6 +301,7 @@ proc_dri3_fd_from_fence(ClientPtr client)
     if (fd < 0)
         return BadMatch;
 
+    /* the fence owns fd and closes it when destroyed */
     if (WriteFdToClient(client, fd, FALSE) < 0)
         return BadAlloc;
 
@@ -472,11 +473,16 @@ proc_dri3_buffers_from_pixmap(ClientPtr client)
     if (num_fds == 0)
         return BadPixmap;
 
+    if (!CanWriteFdsToClient(client, num_fds)) {
+        for (int i = 0; i < num_fds; i++)
+            close(fds[i]);
+        return BadAlloc;
+    }
+
     for (int i = 0; i < num_fds; i++) {
         if (WriteFdToClient(client, fds[i], TRUE) < 0) {
-            /* fds[0..i-1] are queued and closed once sent; close the rest */
-            for (; i < num_fds; i++)
-                close(fds[i]);
+            for (int j = i; j < num_fds; j++)
+                close(fds[j]);
             return BadAlloc;
         }
     }

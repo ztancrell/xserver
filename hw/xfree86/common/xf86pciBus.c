@@ -45,6 +45,7 @@
 
 #include "xf86_pci_priv.h"
 #include "os.h"
+#include "os/xrealloc_priv.h"
 #include "Pci.h"
 #include "xf86_priv.h"
 #include "xf86Priv.h"
@@ -53,6 +54,8 @@
 #include "xf86Bus.h"
 
 #include "xf86_OSproc.h"
+#include "../loader/xf86ProcVectorDebug.h"
+
 
 #define PCI_VENDOR_GENERIC		0x00FF
 
@@ -105,12 +108,19 @@ xf86PciProbe(void)
     iter = pci_slot_match_iterator_create(&xf86IsolateDevice);
     while ((info = pci_device_next(iter)) != NULL) {
         if (PCIINFOCLASSES(info->device_class)) {
+            xrealloc_result result =
+                xreallocarrayzero(xf86PciVideoInfo, xf86PciVideoInfo ? num + 1 : 0,
+                                  num + 2, sizeof(struct pci_device *));
+            if (!result.success) {
+                ErrorF("xf86PciProbe: out of memory\n");
+                free(iter);
+                free(xf86PciVideoInfo);
+                return;
+            }
+            xf86PciVideoInfo = result.ptr;
+            xf86PciVideoInfo[num] = info;
+            xf86PciVideoInfo[num + 1] = NULL;
             num++;
-            xf86PciVideoInfo = XNFreallocarray(xf86PciVideoInfo,
-                                               num + 1,
-                                               sizeof(struct pci_device *));
-            xf86PciVideoInfo[num] = NULL;
-            xf86PciVideoInfo[num - 1] = info;
 
             pci_device_probe(info);
             if (primaryBus.type == BUS_NONE && pci_device_is_boot_display(info)) {
@@ -229,6 +239,9 @@ xf86ClaimPciSlot(struct pci_device *d, DriverPtr drvp,
 
     if (xf86CheckPciSlot(d)) {
         num = xf86AllocateEntity();
+        if (num == -1)
+            return -1;
+
         p = xf86Entities[num];
         p->driver = drvp;
         p->chipset = chipset;
@@ -558,12 +571,20 @@ xf86PciProbeDev(DriverPtr drvp)
                 }
 
                 if (entry != -1) {
+#ifdef XF86_PROC_VECTOR_DEBUG
+                    xf86ProcVectorDebugSnapshot proc_vector_snapshot;
+                    xf86ProcVectorDebugBegin(&proc_vector_snapshot);
+#endif
                     if ((*drvp->PciProbe) (drvp, entry, pPci,
                                            devices[j].match_data)) {
                         foundScreen = TRUE;
                     }
                     else
                         xf86UnclaimPciSlot(pPci, devList[i]);
+#ifdef XF86_PROC_VECTOR_DEBUG
+                    xf86ProcVectorDebugEnd(&proc_vector_snapshot, drvp->driverName,
+                                           "PciProbe");
+#endif
                 }
 
                 break;
@@ -680,7 +701,11 @@ xf86MatchPciInstances(const char *driverName, int vendorID,
         }
 
         pci_iterator_destroy(iter);
-        instances = XNFreallocarray(NULL, max_entries, sizeof(struct Inst));
+        xrealloc_result result =
+            xreallocarrayzero(NULL, 0, max_entries, sizeof(struct Inst));
+        if (!result.success)
+            return -1;
+        instances = result.ptr;
     }
 
     iter = pci_slot_match_iterator_create(NULL);
@@ -954,6 +979,13 @@ xf86MatchPciInstances(const char *driverName, int vendorID,
      * claimed its slot.
      */
     numFound = 0;
+    xrealloc_result result =
+        xreallocarrayzero(NULL, 0, allocatedInstances, sizeof(int));
+    if (!result.success) {
+        free(instances);
+        return -1;
+    }
+    retEntities = result.ptr;
     for (i = 0; i < allocatedInstances && numClaimedInstances > 0; i++) {
         if (!instances[i].claimed)
             continue;
@@ -974,9 +1006,7 @@ xf86MatchPciInstances(const char *driverName, int vendorID,
                driverName, pPci->bus, pPci->dev, pPci->func);
 
         /* Allocate an entry in the lists to be returned */
-        numFound++;
-        retEntities = XNFreallocarray(retEntities, numFound, sizeof(int));
-        retEntities[numFound - 1] = xf86ClaimPciSlot(pPci, drvp,
+        retEntities[numFound++] = xf86ClaimPciSlot(pPci, drvp,
                                                      instances[i].chip,
                                                      instances[i].dev,
                                                      instances[i].dev->active);
@@ -995,9 +1025,10 @@ xf86MatchPciInstances(const char *driverName, int vendorID,
         }
     }
     free(instances);
-    if (numFound > 0) {
+    if (numFound > 0)
         *foundEntities = retEntities;
-    }
+    else
+        free(retEntities);
 
     return numFound;
 }

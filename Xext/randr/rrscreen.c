@@ -22,6 +22,7 @@
 #include <dix-config.h>
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "dix/dix_priv.h"
 #include "dix/request_priv.h"
@@ -178,12 +179,10 @@ ProcRRGetScreenSizeRange(ClientPtr client)
         reply.maxWidth = reply.minWidth = pScreen->width;
         reply.maxHeight = reply.minHeight = pScreen->height;
     }
-    if (client->swapped) {
-        swaps(&reply.minWidth);
-        swaps(&reply.minHeight);
-        swaps(&reply.maxWidth);
-        swaps(&reply.maxHeight);
-    }
+    X_REPLY_FIELD_CARD16(minWidth);
+    X_REPLY_FIELD_CARD16(minHeight);
+    X_REPLY_FIELD_CARD16(maxWidth);
+    X_REPLY_FIELD_CARD16(maxHeight);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -265,21 +264,21 @@ ProcRRSetScreenSize(ClientPtr client)
     free(modes);                                      \
 } while(0)
 
-static inline void swap_modeinfos(xRRModeInfo *modeinfos, int i)
+static inline void swap_modeinfos(xRRModeInfo *modeinfo)
 {
-    swapl(&modeinfos[i].id);
-    swaps(&modeinfos[i].width);
-    swaps(&modeinfos[i].height);
-    swapl(&modeinfos[i].dotClock);
-    swaps(&modeinfos[i].hSyncStart);
-    swaps(&modeinfos[i].hSyncEnd);
-    swaps(&modeinfos[i].hTotal);
-    swaps(&modeinfos[i].hSkew);
-    swaps(&modeinfos[i].vSyncStart);
-    swaps(&modeinfos[i].vSyncEnd);
-    swaps(&modeinfos[i].vTotal);
-    swaps(&modeinfos[i].nameLength);
-    swapl(&modeinfos[i].modeFlags);
+    swapl(&modeinfo->id);
+    swaps(&modeinfo->width);
+    swaps(&modeinfo->height);
+    swapl(&modeinfo->dotClock);
+    swaps(&modeinfo->hSyncStart);
+    swaps(&modeinfo->hSyncEnd);
+    swaps(&modeinfo->hTotal);
+    swaps(&modeinfo->hSkew);
+    swaps(&modeinfo->vSyncStart);
+    swaps(&modeinfo->vSyncEnd);
+    swaps(&modeinfo->vTotal);
+    swaps(&modeinfo->nameLength);
+    swapl(&modeinfo->modeFlags);
 }
 
 #define update_arrays(gpuscreen, pScrPriv, primary_crtc, has_primary) do {            \
@@ -290,14 +289,10 @@ static inline void swap_modeinfos(xRRModeInfo *modeinfos, int i)
             continue; \
         }\
         crtcs[crtc_count] = (pScrPriv)->crtcs[j]->id;        \
-        if (client->swapped)                               \
-            swapl(&crtcs[crtc_count]);                     \
         crtc_count++;                                      \
     }                                                      \
     for (j = 0; j < (pScrPriv)->numOutputs; j++) {           \
         outputs[output_count] = (pScrPriv)->outputs[j]->id;  \
-        if (client->swapped)                               \
-            swapl(&outputs[output_count]);                 \
         output_count++;                                    \
     }                                                      \
     {                                                      \
@@ -307,7 +302,7 @@ static inline void swap_modeinfos(xRRModeInfo *modeinfos, int i)
             mode = modes[j];                               \
             modeinfos[mode_count] = mode->mode;            \
             if (client->swapped) {                         \
-                swap_modeinfos(modeinfos, mode_count);     \
+                swap_modeinfos(&modeinfos[mode_count]);     \
             }                                              \
             memcpy(names, mode->name, mode->mode.nameLength); \
             names += mode->mode.nameLength;                \
@@ -327,11 +322,8 @@ rrGetMultiScreenResources(ClientPtr client, Bool query, ScreenPtr pScreen)
     rrScrPrivPtr pScrPriv;
     int num_modes;
     RRModePtr *modes;
-    unsigned long extraLen;
     CARD8 *extra;
-    RRCrtc *crtcs;
     RRCrtcPtr primary_crtc = NULL;
-    RROutput *outputs;
     xRRModeInfo *modeinfos;
     CARD8 *names;
     int has_primary = 0;
@@ -364,35 +356,44 @@ rrGetMultiScreenResources(ClientPtr client, Bool query, ScreenPtr pScreen)
 
     pScrPriv = rrGetScrPriv(pScreen);
 
-    xRRGetScreenResourcesReply reply = {
-        .timestamp = pScrPriv->lastSetTime.milliseconds,
-        .configTimestamp = pScrPriv->lastConfigTime.milliseconds,
-        .nCrtcs = total_crtcs,
-        .nOutputs = total_outputs,
-        .nModes = total_modes,
-        .nbytesNames = total_name_len
-    };
-
-    reply.length = (total_crtcs + total_outputs +
-                  total_modes * bytes_to_int32(SIZEOF(xRRModeInfo)) +
-                  bytes_to_int32(total_name_len));
-
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 
-    extraLen = reply.length << 2;
-    if (extraLen) {
-        extra = x_rpcbuf_reserve0(&rpcbuf, extraLen);
-        if (!extra) {
-            return BadAlloc;
-        }
-    }
-    else
-        extra = NULL;
+    size_t modeInfoLen = bytes_to_int32(SIZEOF(xRRModeInfo)) * 4;
+    size_t namesLen = ((size_t) total_name_len + 3) & ~(size_t) 3;
+    size_t extraLen;
+    size_t reserveLen;
 
-    crtcs = (RRCrtc *)extra;
-    outputs = (RROutput *)(crtcs + total_crtcs);
-    modeinfos = (xRRModeInfo *)(outputs + total_outputs);
-    names = (CARD8 *)(modeinfos + total_modes);
+    if ((size_t) total_modes > SIZE_MAX / modeInfoLen)
+        return BadAlloc;
+    extraLen = (size_t) total_modes * modeInfoLen;
+    if (namesLen > SIZE_MAX - extraLen)
+        return BadAlloc;
+    extraLen += namesLen;
+
+    if ((size_t) total_crtcs > SIZE_MAX / sizeof(CARD32))
+        return BadAlloc;
+    reserveLen = (size_t) total_crtcs * sizeof(CARD32);
+    if ((size_t) total_outputs > (SIZE_MAX - reserveLen) / sizeof(CARD32))
+        return BadAlloc;
+    reserveLen += (size_t) total_outputs * sizeof(CARD32);
+    if (extraLen > SIZE_MAX - reserveLen)
+        return BadAlloc;
+    reserveLen += extraLen;
+    if (reserveLen > SIZE_MAX - XLIBRE_RPCBUF_CHUNK_SIZE)
+        return BadAlloc;
+
+    if (!x_rpcbuf_makeroom(&rpcbuf, reserveLen))
+        return BadAlloc;
+
+    CARD32 *crtcs = x_rpcbuf_reserve_CARD32s(&rpcbuf, total_crtcs);
+    CARD32 *outputs = x_rpcbuf_reserve_CARD32s(&rpcbuf, total_outputs);
+    extra = x_rpcbuf_reserve0(&rpcbuf, extraLen);
+
+    if (rpcbuf.error)
+        return BadAlloc;
+
+    modeinfos = (xRRModeInfo *) extra;
+    names = (CARD8 *) (modeinfos + total_modes);
 
     crtc_count = 0;
     output_count = 0;
@@ -403,8 +404,6 @@ rrGetMultiScreenResources(ClientPtr client, Bool query, ScreenPtr pScreen)
         has_primary = 1;
         primary_crtc = pScrPriv->primaryOutput->crtc;
         crtcs[0] = pScrPriv->primaryOutput->crtc->id;
-        if (client->swapped)
-            swapl(&crtcs[0]);
         crtc_count = 1;
     }
     update_arrays(pScreen, pScrPriv, primary_crtc, has_primary);
@@ -418,16 +417,23 @@ rrGetMultiScreenResources(ClientPtr client, Bool query, ScreenPtr pScreen)
         update_arrays(iter, pScrPriv, primary_crtc, has_primary);
     }
 
-    assert(bytes_to_int32((char *) names - (char *) extra) == reply.length);
+    pScrPriv = rrGetScrPriv(pScreen);
 
-    if (client->swapped) {
-        swapl(&reply.timestamp);
-        swapl(&reply.configTimestamp);
-        swaps(&reply.nCrtcs);
-        swaps(&reply.nOutputs);
-        swaps(&reply.nModes);
-        swaps(&reply.nbytesNames);
-    }
+    xRRGetScreenResourcesReply reply = {
+        .timestamp = pScrPriv->lastSetTime.milliseconds,
+        .configTimestamp = pScrPriv->lastConfigTime.milliseconds,
+        .nCrtcs = total_crtcs,
+        .nOutputs = total_outputs,
+        .nModes = total_modes,
+        .nbytesNames = total_name_len
+    };
+
+    X_REPLY_FIELD_CARD32(timestamp);
+    X_REPLY_FIELD_CARD32(configTimestamp);
+    X_REPLY_FIELD_CARD16(nCrtcs);
+    X_REPLY_FIELD_CARD16(nOutputs);
+    X_REPLY_FIELD_CARD16(nModes);
+    X_REPLY_FIELD_CARD16(nbytesNames);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -435,11 +441,8 @@ rrGetMultiScreenResources(ClientPtr client, Bool query, ScreenPtr pScreen)
 static int
 rrGetScreenResources(ClientPtr client, Bool query)
 {
-    REQUEST(xRRGetScreenResourcesReq);
-    REQUEST_SIZE_MATCH(xRRGetScreenResourcesReq);
-
-    if (client->swapped)
-        swapl(&stuff->window);
+    X_REQUEST_HEAD_STRUCT(xRRGetScreenResourcesReq);
+    X_REQUEST_FIELD_CARD32(window);
 
     xRRGetScreenResourcesReply reply;
     WindowPtr pWin;
@@ -448,6 +451,7 @@ rrGetScreenResources(ClientPtr client, Bool query)
     CARD8 *extra = NULL;
     unsigned long extraLen = 0;
     int i, rc, has_primary = 0;
+    CARD16 nbytesNames = 0;
 
     rc = dixLookupWindow(&pWin, stuff->window, client, DixGetAttrAccess);
     if (rc != Success)
@@ -479,96 +483,79 @@ rrGetScreenResources(ClientPtr client, Bool query)
         if (!modes)
             return BadAlloc;
 
+        for (i = 0; i < num_modes; i++)
+            nbytesNames += modes[i]->mode.nameLength;
+
+        extraLen = ((unsigned long) pScrPriv->numCrtcs + pScrPriv->numOutputs +
+                    (unsigned long) num_modes * bytes_to_int32(SIZEOF(xRRModeInfo)) +
+                    bytes_to_int32(nbytesNames)) * 4;
+
+        if (extraLen) {
+            extra = x_rpcbuf_reserve0(&rpcbuf, extraLen);
+            if (!extra) {
+                free(modes);
+                return BadAlloc;
+            }
+
+            RRCrtc *crtcs = (RRCrtc *) extra;
+            RROutput *outputs = (RROutput *) (crtcs + pScrPriv->numCrtcs);
+            xRRModeInfo *modeinfos = (xRRModeInfo *) (outputs + pScrPriv->numOutputs);
+            CARD8* names = (CARD8 *) (modeinfos + num_modes);
+
+            if (pScrPriv->primaryOutput && pScrPriv->primaryOutput->crtc) {
+                has_primary = 1;
+                crtcs[0] = pScrPriv->primaryOutput->crtc->id;
+                if (client->swapped)
+                    swapl(&crtcs[0]);
+            }
+
+            for (i = 0; i < pScrPriv->numCrtcs; i++) {
+                if (has_primary &&
+                    pScrPriv->primaryOutput->crtc == pScrPriv->crtcs[i]) {
+                    has_primary = 0;
+                    continue;
+                }
+                crtcs[i + has_primary] = pScrPriv->crtcs[i]->id;
+                if (client->swapped)
+                    swapl(&crtcs[i + has_primary]);
+            }
+
+            for (i = 0; i < pScrPriv->numOutputs; i++) {
+                outputs[i] = pScrPriv->outputs[i]->id;
+                if (client->swapped)
+                    swapl(&outputs[i]);
+            }
+
+            for (i = 0; i < num_modes; i++) {
+                RRModePtr mode = modes[i];
+
+                modeinfos[i] = mode->mode;
+                if (client->swapped)
+                    swap_modeinfos(&modeinfos[i]);
+                memcpy(names, mode->name, mode->mode.nameLength);
+                names += mode->mode.nameLength;
+            }
+        }
+
         reply = (xRRGetScreenResourcesReply) {
             .timestamp = pScrPriv->lastSetTime.milliseconds,
             .configTimestamp = pScrPriv->lastConfigTime.milliseconds,
             .nCrtcs = pScrPriv->numCrtcs,
             .nOutputs = pScrPriv->numOutputs,
             .nModes = num_modes,
+            .nbytesNames = nbytesNames
         };
 
-        for (i = 0; i < num_modes; i++)
-            reply.nbytesNames += modes[i]->mode.nameLength;
-
-        reply.length = (pScrPriv->numCrtcs +
-                      pScrPriv->numOutputs +
-                      num_modes * bytes_to_int32(SIZEOF(xRRModeInfo)) +
-                      bytes_to_int32(reply.nbytesNames));
-
-        extraLen = reply.length << 2;
-        if (!extraLen)
-            goto finish;
-
-        extra = x_rpcbuf_reserve0(&rpcbuf, extraLen);
-        if (!extra) {
-            free(modes);
-            return BadAlloc;
-        }
-
-        RRCrtc *crtcs = (RRCrtc *) extra;
-        RROutput *outputs = (RROutput *) (crtcs + pScrPriv->numCrtcs);
-        xRRModeInfo *modeinfos = (xRRModeInfo *) (outputs + pScrPriv->numOutputs);
-        CARD8* names = (CARD8 *) (modeinfos + num_modes);
-
-        if (pScrPriv->primaryOutput && pScrPriv->primaryOutput->crtc) {
-            has_primary = 1;
-            crtcs[0] = pScrPriv->primaryOutput->crtc->id;
-            if (client->swapped)
-                swapl(&crtcs[0]);
-        }
-
-        for (i = 0; i < pScrPriv->numCrtcs; i++) {
-            if (has_primary &&
-                pScrPriv->primaryOutput->crtc == pScrPriv->crtcs[i]) {
-                has_primary = 0;
-                continue;
-            }
-            crtcs[i + has_primary] = pScrPriv->crtcs[i]->id;
-            if (client->swapped)
-                swapl(&crtcs[i + has_primary]);
-        }
-
-        for (i = 0; i < pScrPriv->numOutputs; i++) {
-            outputs[i] = pScrPriv->outputs[i]->id;
-            if (client->swapped)
-                swapl(&outputs[i]);
-        }
-
-        for (i = 0; i < num_modes; i++) {
-            RRModePtr mode = modes[i];
-
-            modeinfos[i] = mode->mode;
-            if (client->swapped) {
-                swapl(&modeinfos[i].id);
-                swaps(&modeinfos[i].width);
-                swaps(&modeinfos[i].height);
-                swapl(&modeinfos[i].dotClock);
-                swaps(&modeinfos[i].hSyncStart);
-                swaps(&modeinfos[i].hSyncEnd);
-                swaps(&modeinfos[i].hTotal);
-                swaps(&modeinfos[i].hSkew);
-                swaps(&modeinfos[i].vSyncStart);
-                swaps(&modeinfos[i].vSyncEnd);
-                swaps(&modeinfos[i].vTotal);
-                swaps(&modeinfos[i].nameLength);
-                swapl(&modeinfos[i].modeFlags);
-            }
-            memcpy(names, mode->name, mode->mode.nameLength);
-            names += mode->mode.nameLength;
-        }
-        assert(bytes_to_int32((char *) names - (char *) extra) == reply.length);
-finish:
         free(modes);
     }
 
-    if (client->swapped) {
-        swapl(&reply.timestamp);
-        swapl(&reply.configTimestamp);
-        swaps(&reply.nCrtcs);
-        swaps(&reply.nOutputs);
-        swaps(&reply.nModes);
-        swaps(&reply.nbytesNames);
-    }
+    X_REPLY_FIELD_CARD32(timestamp);
+    X_REPLY_FIELD_CARD32(configTimestamp);
+    X_REPLY_FIELD_CARD16(nCrtcs);
+    X_REPLY_FIELD_CARD16(nOutputs);
+    X_REPLY_FIELD_CARD16(nModes);
+    X_REPLY_FIELD_CARD16(nbytesNames);
+
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
 
@@ -1030,11 +1017,9 @@ ProcRRSetScreenConfig(ClientPtr client)
         /* .subpixelOrder = ?? */
     };
 
-    if (client->swapped) {
-        swapl(&reply.newTimestamp);
-        swapl(&reply.newConfigTimestamp);
-        swapl(&reply.root);
-    }
+    X_REPLY_FIELD_CARD32(newTimestamp);
+    X_REPLY_FIELD_CARD32(newConfigTimestamp);
+    X_REPLY_FIELD_CARD32(root);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 

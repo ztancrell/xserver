@@ -440,9 +440,7 @@ ProcRRListOutputProperties(ClientPtr client)
         .nAtoms = numProps
     };
 
-    if (client->swapped) {
-        swaps(&reply.nAtoms);
-    }
+    X_REPLY_FIELD_CARD16(nAtoms);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -738,11 +736,9 @@ sendout:
     if (rpcbuf.error)
         return BadAlloc;
 
-    if (client->swapped) {
-        swapl(&reply.propertyType);
-        swapl(&reply.bytesAfter);
-        swapl(&reply.nItems);
-    }
+    X_REPLY_FIELD_CARD32(propertyType);
+    X_REPLY_FIELD_CARD32(bytesAfter);
+    X_REPLY_FIELD_CARD32(nItems);
 
     if (prop && stuff->delete && (reply.bytesAfter == 0)) {     /* delete the Property */
         *prev = prop->next;

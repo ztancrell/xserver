@@ -465,8 +465,12 @@ ms_setup_entity(ScrnInfoPtr scrn, int entity_num)
 
     xf86SetEntityInstanceForScreen(scrn, entity_num, xf86GetNumEntityInstances(entity_num) - 1);
 
-    if (!pPriv->ptr)
-        pPriv->ptr = XNFcallocarray(1, sizeof(modesettingEntRec));
+    if (!pPriv->ptr) {
+        modesettingEntPtr ms_ent = XNFcallocarray(1, sizeof(modesettingEntRec));
+
+        ms_ent->fd = -1;
+        pPriv->ptr = ms_ent;
+    }
 }
 
 #ifdef XSERVER_LIBPCIACCESS
@@ -1134,23 +1138,29 @@ FreeScreen(ScrnInfoPtr pScrn)
     if (!ms)
         return;
 
-    if (ms->fd > 0) {
-        modesettingEntPtr ms_ent;
-        int ret;
+    modesettingEntPtr ms_ent = ms_ent_priv(pScrn);
 
-        ms_ent = ms_ent_priv(pScrn);
-        ms_ent->fd_ref--;
+    if (ms_ent->fd_owner != MS_DRM_FD_NONE) {
+        if (ms_ent->fd_ref > 0) {
+            ms_ent->fd_ref--;
+        }
         if (!ms_ent->fd_ref) {
-            if (ms->pEnt->location.type == BUS_PCI)
-                ret = drmClose(ms->fd);
-            else
-#ifdef XF86_PDEV_SERVER_FD
-                if (!(ms->pEnt->location.type == BUS_PLATFORM &&
-                      (ms->pEnt->location.id.plat->flags & XF86_PDEV_SERVER_FD)))
-#endif
-                    ret = ms_close_hw(ms->fd);
-            (void) ret;
-            ms_ent->fd = 0;
+            switch (ms_ent->fd_owner) {
+            case MS_DRM_FD_CLOSE_HW:
+                ms_close_hw(ms_ent->fd);
+                break;
+            case MS_DRM_FD_DRM_CLOSE:
+                drmClose(ms_ent->fd);
+                break;
+            case MS_DRM_FD_PASSED:
+                close(ms_ent->fd);
+                break;
+            case MS_DRM_FD_BORROWED:
+            case MS_DRM_FD_NONE:
+                break;
+            }
+            ms_ent->fd = -1;
+            ms_ent->fd_owner = MS_DRM_FD_NONE;
         }
     }
     pScrn->driverPrivate = NULL;
@@ -1289,7 +1299,7 @@ ms_get_drm_master_fd(ScrnInfoPtr pScrn)
     EntityInfoPtr pEnt = ms->pEnt;
 #endif
 
-    if (ms_ent->fd) {
+    if (ms_ent->fd_owner != MS_DRM_FD_NONE) {
         xf86DrvMsg(pScrn->scrnIndex, X_INFO,
                    " reusing fd for second head\n");
         ms->fd = ms_ent->fd;
@@ -1297,19 +1307,25 @@ ms_get_drm_master_fd(ScrnInfoPtr pScrn)
         return TRUE;
     }
 
-    ms->fd_passed = FALSE;
-    if ((ms->fd = get_passed_fd()) >= 0) {
-        ms->fd_passed = TRUE;
+    ms->fd = get_passed_fd();
+    if (ms->fd >= 0) {
+        ms_ent->fd = ms->fd;
+        ms_ent->fd_ref = 1;
+        ms_ent->fd_owner = MS_DRM_FD_PASSED;
         return TRUE;
     }
+
+    ms_drm_fd_owner fd_owner = MS_DRM_FD_CLOSE_HW;
 
 #ifdef XSERVER_PLATFORM_BUS
     if (pEnt->location.type == BUS_PLATFORM) {
 #ifdef XF86_PDEV_SERVER_FD
-        if (pEnt->location.id.plat->flags & XF86_PDEV_SERVER_FD)
+        if (pEnt->location.id.plat->flags & XF86_PDEV_SERVER_FD) {
             ms->fd =
                 xf86_platform_device_odev_attributes(pEnt->location.id.plat)->
                 fd;
+            fd_owner = MS_DRM_FD_BORROWED;
+        }
         else
 #endif
         {
@@ -1326,6 +1342,7 @@ ms_get_drm_master_fd(ScrnInfoPtr pScrn)
         char *BusID = NULL;
         struct pci_device *PciInfo;
 
+        fd_owner = MS_DRM_FD_DRM_CLOSE;
         PciInfo = xf86GetPciInfoForEntity(ms->pEnt->index);
         if (PciInfo) {
             if ((BusID = ms_DRICreatePCIBusID(PciInfo)) != NULL) {
@@ -1346,6 +1363,7 @@ ms_get_drm_master_fd(ScrnInfoPtr pScrn)
 
     ms_ent->fd = ms->fd;
     ms_ent->fd_ref = 1;
+    ms_ent->fd_owner = fd_owner;
     return TRUE;
 }
 
@@ -1372,6 +1390,8 @@ PreInit(ScrnInfoPtr pScrn, int flags)
         return FALSE;
 
     pEnt = xf86GetEntityInfo(pScrn->entityList[0]);
+    if (!pEnt)
+        return FALSE;
 
     ms = modesettingPTR(pScrn);
     ms->SaveGeneration = -1;
@@ -1644,7 +1664,7 @@ msShadowWindow(ScreenPtr screen, CARD32 row, CARD32 offset, int mode,
     stride = (pScrn->displayWidth * ms->drmmode.kbpp) / 8;
     *size = stride;
 
-    return ((uint8_t *) gbm_bo_get_map(ms->drmmode.front_bo) + row * stride + offset);
+    return ((uint8_t *) drmmode_bo_get_map(ms->drmmode.front_bo) + row * stride + offset);
 }
 
 /* somewhat arbitrary tile size, in pixels */
@@ -1892,7 +1912,7 @@ modesetCreateScreenResources(ScreenPtr pScreen)
     drmmode_uevent_init(pScrn, &ms->drmmode);
 
     if (!ms->drmmode.glamor_gbm) {
-        pixels = gbm_bo_get_map(ms->drmmode.front_bo);
+        pixels = drmmode_bo_get_map(ms->drmmode.front_bo);
     }
 
     rootPixmap = pScreen->GetScreenPixmap(pScreen);
@@ -1990,9 +2010,11 @@ msSetSharedPixmapBacking(PixmapPtr ppix, void *fd_handle)
     Bool ret;
     int ihandle = (int) (long) fd_handle;
 
-    if (ihandle == -1)
-        if (!ms->drmmode.reverse_prime_offload_mode)
-           return drmmode_SetSlaveBO(ppix, &ms->drmmode, ihandle, 0, 0);
+    if (ihandle == -1) {
+        if (ms->drmmode.reverse_prime_offload_mode)
+            return TRUE;
+        return drmmode_SetSlaveBO(ppix, &ms->drmmode, ihandle, 0, 0);
+    }
 
     if (ms->drmmode.reverse_prime_offload_mode) {
         ret = ms->glamor.back_pixmap_from_fd(ppix, ihandle,
@@ -2001,12 +2023,12 @@ msSetSharedPixmapBacking(PixmapPtr ppix, void *fd_handle)
                                              ppix->devKind,
                                              ppix->drawable.depth,
                                              ppix->drawable.bitsPerPixel);
-        if (ihandle != -1) {
-            close(ihandle);
-        }
+        close(ihandle);
     } else {
         int size = ppix->devKind * ppix->drawable.height;
         ret = drmmode_SetSlaveBO(ppix, &ms->drmmode, ihandle, ppix->devKind, size);
+        if (!ret)
+            close(ihandle);
     }
 
     return ret;
@@ -2066,6 +2088,7 @@ static Bool
 SetMaster(ScrnInfoPtr pScrn)
 {
     modesettingPtr ms = modesettingPTR(pScrn);
+    modesettingEntPtr ms_ent = ms_ent_priv(pScrn);
     int ret;
 
 #ifdef XF86_PDEV_SERVER_FD
@@ -2074,8 +2097,9 @@ SetMaster(ScrnInfoPtr pScrn)
         return TRUE;
 #endif
 
-    if (ms->fd_passed)
+    if (ms_ent->fd_owner == MS_DRM_FD_PASSED) {
         return TRUE;
+    }
 
     ret = drmSetMaster(ms->fd);
     if (ret)
@@ -2135,20 +2159,6 @@ modesetting_get_cursor_interleave(int fd)
     return ret;
 }
 
-static struct gbm_device*
-gbm_create_device_by_name(int fd, const char* name)
-{
-    struct gbm_device* ret = NULL;
-    const char* old_backend = getenv("GBM_BACKEND");
-    setenv("GBM_BACKEND", name, 1);
-    ret = gbm_create_device(fd);
-    unsetenv("GBM_BACKEND");
-    if (old_backend) {
-        setenv("GBM_BACKEND", old_backend, 1);
-    }
-    return ret;
-}
-
 static Bool
 ScreenInit(ScreenPtr pScreen, int argc, char **argv)
 {
@@ -2161,23 +2171,14 @@ ScreenInit(ScreenPtr pScreen, int argc, char **argv)
     if (!SetMaster(pScrn))
         return FALSE;
 
+    /* Without a GBM device from glamor, all buffers are dumb buffers */
+    ms->drmmode.gbm = NULL;
 #ifdef GLAMOR
-    if (ms->drmmode.glamor) {
-        ms->drmmode.glamor_gbm_device = TRUE;
+    if (ms->drmmode.glamor)
         ms->drmmode.gbm = ms->glamor.egl_get_gbm_device(pScreen);
-    }
 #endif
-    if (!ms->drmmode.gbm) {
-        ms->drmmode.glamor_gbm_device = FALSE;
-        ms->drmmode.gbm = gbm_create_device(ms->drmmode.fd);
-        if (!ms->drmmode.gbm) {
-            ms->drmmode.gbm = gbm_create_device_by_name(ms->drmmode.fd, "dumb");
-        }
-    }
-
-    if (!ms->drmmode.gbm) {
+    if (ms->drmmode.glamor_gbm && !ms->drmmode.gbm)
         return FALSE;
-    }
 
     /* HW dependent - FIXME */
     pScrn->displayWidth = pScrn->virtualX;
@@ -2410,6 +2411,7 @@ static void
 LeaveVT(ScrnInfoPtr pScrn)
 {
     modesettingPtr ms = modesettingPTR(pScrn);
+    modesettingEntPtr ms_ent = ms_ent_priv(pScrn);
 
     xf86_hide_cursors(pScrn);
 
@@ -2421,8 +2423,9 @@ LeaveVT(ScrnInfoPtr pScrn)
         return;
 #endif
 
-    if (!ms->fd_passed)
+    if (ms_ent->fd_owner != MS_DRM_FD_PASSED) {
         drmDropMaster(ms->fd);
+    }
 }
 
 /*
@@ -2505,14 +2508,8 @@ CloseScreen(ScreenPtr pScreen)
 
     drmmode_free_bos(pScrn, &ms->drmmode);
 
-#ifdef GLAMOR
-    /* If we didn't get the gbm device from glamor, we have to free it ourserves */
-    if (!ms->drmmode.glamor_gbm_device)
-#endif
-    {
-        gbm_device_destroy(ms->drmmode.gbm);
-        ms->drmmode.gbm = NULL;
-    }
+    /* The GBM device belongs to glamor */
+    ms->drmmode.gbm = NULL;
 
     if (ms->drmmode.pageflip) {
         miPointerScreenPtr PointPriv =

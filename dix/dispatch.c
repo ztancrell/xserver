@@ -122,6 +122,7 @@ Equipment Corporation.
 #include "dix/server_priv.h"
 #include "dix/settings_priv.h"
 #include "dix/window_priv.h"
+#include "dix/pixmap_priv.h"
 #include "include/resource.h"
 #include "miext/extinit_priv.h"
 #include "os/auth.h"
@@ -598,30 +599,31 @@ Dispatch(void)
     ResetOsBuffers();
 }
 
-int DoCreateWindowReq(ClientPtr client, xCreateWindowReq *stuff, XID *xids)
+int DoCreateWindowReq(ClientPtr client, XID wid, XID parent, int x, int y,
+                      unsigned int width, unsigned int height,
+                      unsigned int borderWidth, unsigned int windowClass,
+                      Mask mask, XID *xids, int depth, VisualID visual)
 {
-    LEGAL_NEW_RESOURCE(stuff->wid, client);
+    LEGAL_NEW_RESOURCE(wid, client);
 
     WindowPtr pParent;
-    int rc = dixLookupWindow(&pParent, stuff->parent, client, DixAddAccess);
+    int rc = dixLookupWindow(&pParent, parent, client, DixAddAccess);
     if (rc != Success)
         return rc;
-    if (!stuff->width || !stuff->height) {
+    if (!width || !height) {
         client->errorValue = 0;
         return BadValue;
     }
-    WindowPtr pWin = dixCreateWindow(stuff->wid, pParent, stuff->x,
-                        stuff->y, stuff->width, stuff->height,
-                        stuff->borderWidth, stuff->class,
-                        stuff->mask, (XID *) xids,
-                        (int) stuff->depth, client, stuff->visual, &rc);
+    WindowPtr pWin = dixCreateWindow(wid, pParent, x, y, width, height,
+                                     borderWidth, windowClass, mask, xids,
+                                     depth, client, visual, &rc);
     if (pWin) {
-        Mask mask = pWin->eventMask;
+        Mask eventMask = pWin->eventMask;
 
         pWin->eventMask = 0;    /* subterfuge in case AddResource fails */
-        if (!AddResource(stuff->wid, X11_RESTYPE_WINDOW, (void *) pWin))
+        if (!AddResource(wid, X11_RESTYPE_WINDOW, (void *) pWin))
             return BadAlloc;
-        pWin->eventMask = mask;
+        pWin->eventMask = eventMask;
     }
     return rc;
 }
@@ -646,14 +648,19 @@ ProcCreateWindow(ClientPtr client)
     if (Ones(stuff->mask) != len)
         return BadLength;
 
-    return DoCreateWindowReq(client, stuff, (XID*)&stuff[1]);
+    return DoCreateWindowReq(client, stuff->wid, stuff->parent, stuff->x,
+                             stuff->y, stuff->width, stuff->height,
+                             stuff->borderWidth, stuff->class, stuff->mask,
+                             (XID *)&stuff[1], stuff->depth, stuff->visual);
 }
 
 int
 ProcChangeWindowAttributes(ClientPtr client)
 {
-    REQUEST(xChangeWindowAttributesReq);
-    REQUEST_AT_LEAST_SIZE(xChangeWindowAttributesReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeWindowAttributesReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(valueMask);
+    X_REQUEST_REST_CARD32();
     Mask access_mode = (stuff->valueMask & CWEventMask) ? DixReceiveAccess : 0;
     access_mode |= (stuff->valueMask & ~CWEventMask) ? DixSetAttrAccess : 0;
 
@@ -669,29 +676,31 @@ ProcChangeWindowAttributes(ClientPtr client)
 }
 
 int
+DoDestroyWindowReq(ClientPtr client, WindowPtr pWin)
+{
+    if (pWin->parent) {
+        WindowPtr pParent;
+        int rc = dixLookupWindow(&pParent, pWin->parent->drawable.id, client,
+                                 DixRemoveAccess);
+        if (rc != Success)
+            return rc;
+        FreeResource(pWin->drawable.id, X11_RESTYPE_NONE);
+    }
+    return Success;
+}
+
+int
 ProcDestroyWindow(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
-    if (client->swapped)
-        swapl(&stuff->id);
-
-    int rc;
-
-    rc = dixLookupWindow(&pWin, stuff->id, client, DixDestroyAccess);
+    int rc = dixLookupWindow(&pWin, stuff->id, client, DixDestroyAccess);
     if (rc != Success)
         return rc;
-    if (pWin->parent) {
-        rc = dixLookupWindow(&pWin, pWin->parent->drawable.id, client,
-                             DixRemoveAccess);
-        if (rc != Success)
-            return rc;
-        FreeResource(stuff->id, X11_RESTYPE_NONE);
-    }
-    return Success;
+    return DoDestroyWindowReq(client, pWin);
 }
 
 int
@@ -699,11 +708,9 @@ ProcDestroySubwindows(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     int rc;
 
@@ -714,34 +721,41 @@ ProcDestroySubwindows(ClientPtr client)
 }
 
 int
+DoChangeSaveSetReq(ClientPtr client, WindowPtr pWin, CARD8 mode)
+{
+    if (client->clientAsMask == CLIENT_BITS(pWin->drawable.id))
+        return BadMatch;
+    if ((mode == SetModeInsert) || (mode == SetModeDelete))
+        return AlterSaveSetForClient(client, pWin, mode, FALSE, TRUE);
+    client->errorValue = mode;
+    return BadValue;
+}
+
+int
 ProcChangeSaveSet(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xChangeSaveSetReq);
-    REQUEST_SIZE_MATCH(xChangeSaveSetReq);
+    X_REQUEST_HEAD_STRUCT(xChangeSaveSetReq);
 
-    if (client->swapped)
-        swapl(&stuff->window);
+    X_REQUEST_FIELD_CARD32(window);
 
     int rc;
 
     rc = dixLookupWindow(&pWin, stuff->window, client, DixManageAccess);
     if (rc != Success)
         return rc;
-    if (client->clientAsMask == (CLIENT_BITS(pWin->drawable.id)))
-        return BadMatch;
-    if ((stuff->mode == SetModeInsert) || (stuff->mode == SetModeDelete))
-        return AlterSaveSetForClient(client, pWin, stuff->mode, FALSE, TRUE);
-    client->errorValue = stuff->mode;
-    return BadValue;
+    return DoChangeSaveSetReq(client, pWin, stuff->mode);
 }
 
 int
 ProcReparentWindow(ClientPtr client)
 {
-    REQUEST(xReparentWindowReq);
-    REQUEST_SIZE_MATCH(xReparentWindowReq);
+    X_REQUEST_HEAD_STRUCT(xReparentWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(parent);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
 
     WindowPtr pWin;
     int rc = dixLookupWindow(&pWin, stuff->window, client, DixManageAccess);
@@ -767,11 +781,9 @@ ProcReparentWindow(ClientPtr client)
 int
 ProcMapWindow(ClientPtr client)
 {
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     WindowPtr pWin;
     int rc = dixLookupWindow(&pWin, stuff->id, client, DixShowAccess);
@@ -785,11 +797,9 @@ ProcMapWindow(ClientPtr client)
 int
 ProcMapSubwindows(ClientPtr client)
 {
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     WindowPtr pWin;
     int rc = dixLookupWindow(&pWin, stuff->id, client, DixListAccess);
@@ -805,11 +815,9 @@ ProcUnmapWindow(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     int rc;
 
@@ -826,11 +834,9 @@ ProcUnmapSubwindows(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     int rc;
 
@@ -846,10 +852,12 @@ ProcConfigureWindow(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xConfigureWindowReq);
+    X_REQUEST_HEAD_AT_LEAST(xConfigureWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD16(mask);
+    X_REQUEST_REST_CARD32();
     int len, rc;
 
-    REQUEST_AT_LEAST_SIZE(xConfigureWindowReq);
     rc = dixLookupWindow(&pWin, stuff->window, client,
                          DixManageAccess | DixSetAttrAccess);
     if (rc != Success)
@@ -865,11 +873,9 @@ ProcCirculateWindow(ClientPtr client)
 {
     WindowPtr pWin;
 
-    REQUEST(xCirculateWindowReq);
-    REQUEST_SIZE_MATCH(xCirculateWindowReq);
+    X_REQUEST_HEAD_STRUCT(xCirculateWindowReq);
 
-    if (client->swapped)
-        swapl(&stuff->window);
+    X_REQUEST_FIELD_CARD32(window);
 
     int rc;
 
@@ -890,11 +896,9 @@ ProcGetGeometry(ClientPtr client)
     DrawablePtr pDraw;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupDrawable(&pDraw, stuff->id, client, M_ANY, DixGetAttrAccess);
     if (rc != Success)
@@ -915,14 +919,12 @@ ProcGetGeometry(ClientPtr client)
         reply.borderWidth = pWin->borderWidth;
     }
 
-    if (client->swapped) {
-        swapl(&reply.root);
-        swaps(&reply.x);
-        swaps(&reply.y);
-        swaps(&reply.width);
-        swaps(&reply.height);
-        swaps(&reply.borderWidth);
-    }
+    X_REPLY_FIELD_CARD32(root);
+    X_REPLY_FIELD_CARD16(x);
+    X_REPLY_FIELD_CARD16(y);
+    X_REPLY_FIELD_CARD16(width);
+    X_REPLY_FIELD_CARD16(height);
+    X_REPLY_FIELD_CARD16(borderWidth);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -933,11 +935,9 @@ ProcQueryTree(ClientPtr client)
     int rc;
     WindowPtr pWin, pHead;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupWindow(&pWin, stuff->id, client, DixListAccess);
     if (rc != Success)
@@ -959,11 +959,9 @@ ProcQueryTree(ClientPtr client)
         .nChildren = numChildren,
     };
 
-    if (client->swapped) {
-        swapl(&reply.root);
-        swapl(&reply.parent);
-        swaps(&reply.nChildren);
-    }
+    X_REPLY_FIELD_CARD32(root);
+    X_REPLY_FIELD_CARD32(parent);
+    X_REPLY_FIELD_CARD16(nChildren);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -974,17 +972,16 @@ ProcInternAtom(ClientPtr client)
     Atom atom;
     char *tchar;
 
-    REQUEST(xInternAtomReq);
-    REQUEST_AT_LEAST_SIZE(xInternAtomReq);
-    if (client->swapped)
-        swaps(&stuff->nbytes);
+    X_REQUEST_HEAD_AT_LEAST(xInternAtomReq);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xInternAtomReq, stuff->nbytes);
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(tchar, stuff->nbytes);
+    X_REQUEST_VAR_END();
     if ((stuff->onlyIfExists != xTrue) && (stuff->onlyIfExists != xFalse)) {
         client->errorValue = stuff->onlyIfExists;
         return BadValue;
     }
-    tchar = (char *) &stuff[1];
     atom = MakeAtom(tchar, stuff->nbytes, !stuff->onlyIfExists);
     if (atom == BAD_RESOURCE)
         return BadAlloc;
@@ -993,9 +990,7 @@ ProcInternAtom(ClientPtr client)
         .atom = atom
     };
 
-    if (client->swapped) {
-        swapl(&reply.atom);
-    }
+    X_REPLY_FIELD_CARD32(atom);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -1005,11 +1000,9 @@ ProcGetAtomName(ClientPtr client)
 {
     const char *str;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     if (!(str = NameForAtom(stuff->id))) {
         client->errorValue = stuff->id;
@@ -1025,9 +1018,7 @@ ProcGetAtomName(ClientPtr client)
         .nameLength = len
     };
 
-    if (client->swapped) {
-        swaps(&reply.nameLength);
-    }
+    X_REPLY_FIELD_CARD16(nameLength);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -1037,7 +1028,7 @@ ProcGrabServer(ClientPtr client)
 {
     int rc;
 
-    REQUEST_SIZE_MATCH(xReq);
+    X_REQUEST_HEAD_STRUCT(xReq);
     if (grabState != GrabNone && client != grabClient) {
         ResetCurrentRequest(client);
         client->sequence--;
@@ -1093,7 +1084,7 @@ UngrabServer(ClientPtr client)
 int
 ProcUngrabServer(ClientPtr client)
 {
-    REQUEST_SIZE_MATCH(xReq);
+    X_REQUEST_HEAD_STRUCT(xReq);
     UngrabServer(client);
     return Success;
 }
@@ -1101,12 +1092,15 @@ ProcUngrabServer(ClientPtr client)
 int
 ProcTranslateCoords(ClientPtr client)
 {
-    REQUEST(xTranslateCoordsReq);
+    X_REQUEST_HEAD_STRUCT(xTranslateCoordsReq);
+    X_REQUEST_FIELD_CARD32(srcWid);
+    X_REQUEST_FIELD_CARD32(dstWid);
+    X_REQUEST_FIELD_CARD16(srcX);
+    X_REQUEST_FIELD_CARD16(srcY);
 
     WindowPtr pWin, pDst;
     int rc;
 
-    REQUEST_SIZE_MATCH(xTranslateCoordsReq);
     rc = dixLookupWindow(&pWin, stuff->srcWid, client, DixGetAttrAccess);
     if (rc != Success)
         return rc;
@@ -1162,11 +1156,9 @@ ProcTranslateCoords(ClientPtr client)
         reply.dstY = y - pDst->drawable.y;
     }
 
-    if (client->swapped) {
-        swapl(&reply.child);
-        swaps(&reply.dstX);
-        swaps(&reply.dstY);
-    }
+    X_REPLY_FIELD_CARD32(child);
+    X_REPLY_FIELD_CARD16(dstX);
+    X_REPLY_FIELD_CARD16(dstY);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -1180,11 +1172,14 @@ ProcOpenFont(ClientPtr client)
     X_REQUEST_FIELD_CARD32(fid);
     X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xOpenFontReq, stuff->nbytes);
+    char *name;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(name, stuff->nbytes);
+    X_REQUEST_VAR_END();
     client->errorValue = stuff->fid;
     LEGAL_NEW_RESOURCE(stuff->fid, client);
     err = OpenFont(client, stuff->fid, (Mask) 0,
-                   stuff->nbytes, (char *) &stuff[1]);
+                   stuff->nbytes, name);
     if (err == Success) {
         return Success;
     }
@@ -1198,11 +1193,9 @@ ProcCloseFont(ClientPtr client)
     FontPtr pFont;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pFont, stuff->id, X11_RESTYPE_FONT,
                                  client, DixDestroyAccess);
@@ -1223,11 +1216,9 @@ ProcQueryFont(ClientPtr client)
     FontPtr pFont;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupFontable(&pFont, stuff->id, client, DixGetAttrAccess);
     if (rc != Success)
@@ -1277,11 +1268,9 @@ ProcQueryTextExtents(ClientPtr client)
     unsigned long length;
     int rc;
 
-    REQUEST(xQueryTextExtentsReq);
-    REQUEST_AT_LEAST_SIZE(xQueryTextExtentsReq);
+    X_REQUEST_HEAD_AT_LEAST(xQueryTextExtentsReq);
 
-    if (client->swapped)
-        swapl(&stuff->fid);
+    X_REQUEST_FIELD_CARD32(fid);
 
     rc = dixLookupFontable(&pFont, stuff->fid, client, DixGetAttrAccess);
     if (rc != Success)
@@ -1308,15 +1297,13 @@ ProcQueryTextExtents(ClientPtr client)
         .overallRight = info.overallRight
     };
 
-    if (client->swapped) {
-        swaps(&reply.fontAscent);
-        swaps(&reply.fontDescent);
-        swaps(&reply.overallAscent);
-        swaps(&reply.overallDescent);
-        swapl(&reply.overallWidth);
-        swapl(&reply.overallLeft);
-        swapl(&reply.overallRight);
-    }
+    X_REPLY_FIELD_CARD16(fontAscent);
+    X_REPLY_FIELD_CARD16(fontDescent);
+    X_REPLY_FIELD_CARD16(overallAscent);
+    X_REPLY_FIELD_CARD16(overallDescent);
+    X_REPLY_FIELD_CARD32(overallWidth);
+    X_REPLY_FIELD_CARD32(overallLeft);
+    X_REPLY_FIELD_CARD32(overallRight);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -1324,23 +1311,33 @@ ProcQueryTextExtents(ClientPtr client)
 int
 ProcListFonts(ClientPtr client)
 {
-    REQUEST(xListFontsReq);
+    X_REQUEST_HEAD_AT_LEAST(xListFontsReq);
+    X_REQUEST_FIELD_CARD16(maxNames);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xListFontsReq, stuff->nbytes);
+    char *pattern;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(pattern, stuff->nbytes);
+    X_REQUEST_VAR_END();
 
-    return ListFonts(client, (unsigned char *) &stuff[1], stuff->nbytes,
+    return ListFonts(client, (unsigned char *) pattern, stuff->nbytes,
                      stuff->maxNames);
 }
 
 int
 ProcListFontsWithInfo(ClientPtr client)
 {
-    REQUEST(xListFontsWithInfoReq);
+    X_REQUEST_HEAD_AT_LEAST(xListFontsWithInfoReq);
+    X_REQUEST_FIELD_CARD16(maxNames);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xListFontsWithInfoReq, stuff->nbytes);
+    char *pattern;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(pattern, stuff->nbytes);
+    X_REQUEST_VAR_END();
 
     return StartListFontsWithInfo(client, stuff->nbytes,
-                                  (unsigned char *) &stuff[1], stuff->maxNames);
+                                  (unsigned char *) pattern, stuff->maxNames);
 }
 
 /**
@@ -1359,32 +1356,26 @@ dixDestroyPixmap(void *value, XID pid)
 }
 
 int
-ProcCreatePixmap(ClientPtr client)
+DoCreatePixmapReq(ClientPtr client, XID pid, XID drawable, CARD8 depth,
+                  CARD16 width, CARD16 height)
 {
     PixmapPtr pMap;
     DrawablePtr pDraw;
-
-    X_REQUEST_HEAD_STRUCT(xCreatePixmapReq);
-    X_REQUEST_FIELD_CARD32(pid);
-    X_REQUEST_FIELD_CARD32(drawable);
-    X_REQUEST_FIELD_CARD16(width);
-    X_REQUEST_FIELD_CARD16(height);
     DepthPtr pDepth;
     int rc;
 
-    client->errorValue = stuff->pid;
-    LEGAL_NEW_RESOURCE(stuff->pid, client);
+    client->errorValue = pid;
+    LEGAL_NEW_RESOURCE(pid, client);
 
-    rc = dixLookupDrawable(&pDraw, stuff->drawable, client, M_ANY,
-                           DixGetAttrAccess);
+    rc = dixLookupDrawable(&pDraw, drawable, client, M_ANY, DixGetAttrAccess);
     if (rc != Success)
         return rc;
 
-    if (!stuff->width || !stuff->height) {
+    if (!width || !height) {
         client->errorValue = 0;
         return BadValue;
     }
-    if (stuff->width > 32767 || stuff->height > 32767) {
+    if (width > 32767 || height > 32767) {
         /* It is allowed to try and allocate a pixmap which is larger than
          * 32767 in either dimension. However, all of the framebuffer code
          * is buggy and does not reliably draw to such big pixmaps, basically
@@ -1400,31 +1391,48 @@ ProcCreatePixmap(ClientPtr client)
          */
         return BadAlloc;
     }
-    if (stuff->depth != 1) {
+    if (depth != 1) {
         pDepth = pDraw->pScreen->allowedDepths;
-        for (int i = 0; i < pDraw->pScreen->numDepths; i++, pDepth++)
-            if (pDepth->depth == stuff->depth)
+        for (int i = 0; i < pDraw->pScreen->numDepths; i++, pDepth++) {
+            if (pDepth->depth == depth)
                 goto CreatePmap;
-        client->errorValue = stuff->depth;
+        }
+        client->errorValue = depth;
         return BadValue;
     }
  CreatePmap:
     pMap = (PixmapPtr) (*pDraw->pScreen->CreatePixmap)
-        (pDraw->pScreen, stuff->width, stuff->height, stuff->depth, 0);
+        (pDraw->pScreen, width, height, depth, 0);
     if (pMap) {
         pMap->drawable.serialNumber = NEXT_SERIAL_NUMBER;
-        pMap->drawable.id = stuff->pid;
+        pMap->drawable.id = pid;
         /* security creation/labeling check */
-        rc = XaceHookResourceAccess(client, stuff->pid, X11_RESTYPE_PIXMAP,
-                      pMap, X11_RESTYPE_NONE, NULL, DixCreateAccess);
+        rc = XaceHookResourceAccess(client, pid, X11_RESTYPE_PIXMAP,
+                                    pMap, X11_RESTYPE_NONE, NULL,
+                                    DixCreateAccess);
         if (rc != Success) {
             dixDestroyPixmap(pMap, 0);
             return rc;
         }
-        if (AddResource(stuff->pid, X11_RESTYPE_PIXMAP, (void *) pMap))
+        if (AddResource(pid, X11_RESTYPE_PIXMAP, (void *) pMap)) {
             return Success;
+        }
+        dixDestroyPixmap(pMap, 0);
     }
     return BadAlloc;
+}
+
+int
+ProcCreatePixmap(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xCreatePixmapReq);
+    X_REQUEST_FIELD_CARD32(pid);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+
+    return DoCreatePixmapReq(client, stuff->pid, stuff->drawable, stuff->depth,
+                             stuff->width, stuff->height);
 }
 
 int
@@ -1433,11 +1441,9 @@ ProcFreePixmap(ClientPtr client)
     PixmapPtr pMap;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pMap, stuff->id, X11_RESTYPE_PIXMAP,
                                  client, DixDestroyAccess);
@@ -1491,8 +1497,10 @@ ProcChangeGC(ClientPtr client)
     int result;
     unsigned len;
 
-    REQUEST(xChangeGCReq);
-    REQUEST_AT_LEAST_SIZE(xChangeGCReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeGCReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
 
     result = dixLookupGC(&pGC, stuff->gc, client, DixSetAttrAccess);
     if (result != Success)
@@ -1566,9 +1574,11 @@ ProcSetClipRectangles(ClientPtr client)
     int result;
     GCPtr pGC;
 
-    REQUEST(xSetClipRectanglesReq);
-
-    REQUEST_AT_LEAST_SIZE(xSetClipRectanglesReq);
+    X_REQUEST_HEAD_AT_LEAST(xSetClipRectanglesReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(xOrigin);
+    X_REQUEST_FIELD_CARD16(yOrigin);
+    X_REQUEST_REST_CARD16();
     if ((stuff->ordering != Unsorted) && (stuff->ordering != YSorted) &&
         (stuff->ordering != YXSorted) && (stuff->ordering != YXBanded)) {
         client->errorValue = stuff->ordering;
@@ -1592,11 +1602,10 @@ ProcFreeGC(ClientPtr client)
     GCPtr pGC;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
     if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupGC(&pGC, stuff->id, client, DixDestroyAccess);
     if (rc != Success)
@@ -1784,14 +1793,11 @@ ProcCopyPlane(ClientPtr client)
 int
 ProcPolyPoint(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int npoint;
     GCPtr pGC;
@@ -1813,14 +1819,11 @@ ProcPolyPoint(ClientPtr client)
 int
 ProcPolyLine(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int npoint;
     GCPtr pGC;
@@ -1842,14 +1845,11 @@ ProcPolyLine(ClientPtr client)
 int
 ProcPolySegment(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int nsegs;
     GCPtr pGC;
@@ -1868,14 +1868,11 @@ ProcPolySegment(ClientPtr client)
 int
 ProcPolyRectangle(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int nrects;
     GCPtr pGC;
@@ -1895,14 +1892,11 @@ ProcPolyRectangle(ClientPtr client)
 int
 ProcPolyArc(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int narcs;
     GCPtr pGC;
@@ -1925,9 +1919,10 @@ ProcFillPoly(ClientPtr client)
     GCPtr pGC;
     DrawablePtr pDraw;
 
-    REQUEST(xFillPolyReq);
-
-    REQUEST_AT_LEAST_SIZE(xFillPolyReq);
+    X_REQUEST_HEAD_AT_LEAST(xFillPolyReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
     if ((stuff->shape != Complex) && (stuff->shape != Nonconvex) &&
         (stuff->shape != Convex)) {
         client->errorValue = stuff->shape;
@@ -1951,14 +1946,11 @@ ProcFillPoly(ClientPtr client)
 int
 ProcPolyFillRectangle(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int things;
     GCPtr pGC;
@@ -1979,14 +1971,11 @@ ProcPolyFillRectangle(ClientPtr client)
 int
 ProcPolyFillArc(ClientPtr client)
 {
-    REQUEST(xPolyPointReq);
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        SwapRestS(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_REST_CARD16();
 
     int narcs;
     GCPtr pGC;
@@ -2020,9 +2009,13 @@ ProcPutImage(ClientPtr client)
     DrawablePtr pDraw;
     char *tmpImage;
 
-    REQUEST(xPutImageReq);
-
-    REQUEST_AT_LEAST_SIZE(xPutImageReq);
+    X_REQUEST_HEAD_AT_LEAST(xPutImageReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+    X_REQUEST_FIELD_CARD16(dstX);
+    X_REQUEST_FIELD_CARD16(dstY);
     VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
 
     size_t length;                /* length of scanline server padded */
@@ -2262,9 +2255,7 @@ DoGetImage(ClientPtr client, int format, Drawable drawable,
         }
     }
 
-    if (client->swapped) {
-        swapl(&reply.visual);
-    }
+    X_REPLY_FIELD_CARD32(visual);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -2289,15 +2280,12 @@ ProcGetImage(ClientPtr client)
 int
 ProcPolyText(ClientPtr client)
 {
-    REQUEST(xPolyTextReq);
-    REQUEST_AT_LEAST_SIZE(xPolyTextReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyTextReq);
 
-    if (client->swapped) {
-        swapl(&stuff->drawable);
-        swapl(&stuff->gc);
-        swaps(&stuff->x);
-        swaps(&stuff->y);
-    }
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
 
     DrawablePtr pDraw;
     GCPtr pGC;
@@ -2318,20 +2306,23 @@ ProcImageText8(ClientPtr client)
     DrawablePtr pDraw;
     GCPtr pGC;
 
-    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
+    X_REQUEST_HEAD_AT_LEAST(xImageTextReq);
     X_REQUEST_FIELD_CARD32(drawable);
     X_REQUEST_FIELD_CARD32(gc);
     X_REQUEST_FIELD_CARD16(x);
     X_REQUEST_FIELD_CARD16(y);
 
-    REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars);
+    char *chars;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(chars, stuff->nChars);
+    X_REQUEST_VAR_END();
     VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
 
     return ImageText(client,
                     pDraw,
                     pGC,
                     stuff->nChars,
-                    (unsigned char *) &stuff[1],
+                    (unsigned char *) chars,
                     stuff->x, stuff->y, stuff->reqType, stuff->drawable);
 }
 
@@ -2341,20 +2332,23 @@ ProcImageText16(ClientPtr client)
     DrawablePtr pDraw;
     GCPtr pGC;
 
-    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
+    X_REQUEST_HEAD_AT_LEAST(xImageTextReq);
     X_REQUEST_FIELD_CARD32(drawable);
     X_REQUEST_FIELD_CARD32(gc);
     X_REQUEST_FIELD_CARD16(x);
     X_REQUEST_FIELD_CARD16(y);
 
-    REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars << 1);
+    char *chars;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(chars, stuff->nChars << 1);
+    X_REQUEST_VAR_END();
     VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
 
     return ImageText(client,
                     pDraw,
                     pGC,
                     stuff->nChars,
-                    (unsigned char *) &stuff[1],
+                    (unsigned char *) chars,
                     stuff->x, stuff->y, stuff->reqType, stuff->drawable);
 }
 
@@ -2401,11 +2395,9 @@ ProcFreeColormap(ClientPtr client)
     ColormapPtr pmap;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pmap, stuff->id, X11_RESTYPE_COLORMAP,
                                  client, DixDestroyAccess);
@@ -2427,10 +2419,11 @@ ProcCopyColormapAndFree(ClientPtr client)
     Colormap mid;
     ColormapPtr pSrcMap;
 
-    REQUEST(xCopyColormapAndFreeReq);
+    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(srcCmap);
     int rc;
 
-    REQUEST_SIZE_MATCH(xCopyColormapAndFreeReq);
     mid = stuff->mid;
     LEGAL_NEW_RESOURCE(mid, client);
     rc = dixLookupResourceByType((void **) &pSrcMap, stuff->srcCmap,
@@ -2448,11 +2441,9 @@ ProcInstallColormap(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pcmp, stuff->id, X11_RESTYPE_COLORMAP,
                                  client, DixInstallAccess);
@@ -2480,11 +2471,9 @@ ProcUninstallColormap(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pcmp, stuff->id, X11_RESTYPE_COLORMAP,
                                  client, DixUninstallAccess);
@@ -2513,11 +2502,9 @@ ProcListInstalledColormaps(ClientPtr client)
     int rc;
     WindowPtr pWin;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupWindow(&pWin, stuff->id, client, DixGetAttrAccess);
     if (rc != Success)
@@ -2543,9 +2530,7 @@ ProcListInstalledColormaps(ClientPtr client)
         .nColormaps = nummaps,
     };
 
-    if (client->swapped) {
-        swaps(&reply.nColormaps);
-    }
+    X_REPLY_FIELD_CARD16(nColormaps);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -2568,15 +2553,12 @@ int dixAllocColor(ClientPtr client, Colormap cmap, CARD16 *red,
 int
 ProcAllocColor(ClientPtr client)
 {
-    REQUEST(xAllocColorReq);
-    REQUEST_SIZE_MATCH(xAllocColorReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorReq);
 
-    if (client->swapped) {
-        swapl(&stuff->cmap);
-        swaps(&stuff->red);
-        swaps(&stuff->green);
-        swaps(&stuff->blue);
-    }
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD16(red);
+    X_REQUEST_FIELD_CARD16(green);
+    X_REQUEST_FIELD_CARD16(blue);
 
     xAllocColorReply reply = {
         .red = stuff->red,
@@ -2591,12 +2573,10 @@ ProcAllocColor(ClientPtr client)
         return rc;
     }
 
-    if (client->swapped) {
-        swaps(&reply.red);
-        swaps(&reply.green);
-        swaps(&reply.blue);
-        swapl(&reply.pixel);
-    }
+    X_REPLY_FIELD_CARD16(red);
+    X_REPLY_FIELD_CARD16(green);
+    X_REPLY_FIELD_CARD16(blue);
+    X_REPLY_FIELD_CARD32(pixel);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -2611,7 +2591,10 @@ ProcAllocNamedColor(ClientPtr client)
     X_REQUEST_FIELD_CARD32(cmap);
     X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xAllocNamedColorReq, stuff->nbytes);
+    char *name;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(name, stuff->nbytes);
+    X_REQUEST_VAR_END();
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixAddAccess);
     if (rc != Success) {
@@ -2622,7 +2605,7 @@ ProcAllocNamedColor(ClientPtr client)
     xAllocNamedColorReply reply = { 0 };
 
     if (!dixLookupBuiltinColor
-            ((char *) &stuff[1], stuff->nbytes,
+            (name, stuff->nbytes,
              &reply.exactRed, &reply.exactGreen, &reply.exactBlue))
         return BadName;
 
@@ -2638,15 +2621,13 @@ ProcAllocNamedColor(ClientPtr client)
                          client->index)))
         return rc;
 
-    if (client->swapped) {
-        swapl(&reply.pixel);
-        swaps(&reply.exactRed);
-        swaps(&reply.exactGreen);
-        swaps(&reply.exactBlue);
-        swaps(&reply.screenRed);
-        swaps(&reply.screenGreen);
-        swaps(&reply.screenBlue);
-    }
+    X_REPLY_FIELD_CARD32(pixel);
+    X_REPLY_FIELD_CARD16(exactRed);
+    X_REPLY_FIELD_CARD16(exactGreen);
+    X_REPLY_FIELD_CARD16(exactBlue);
+    X_REPLY_FIELD_CARD16(screenRed);
+    X_REPLY_FIELD_CARD16(screenGreen);
+    X_REPLY_FIELD_CARD16(screenBlue);
 
     /* if PanoramiX is active, and this isn't the master screen, keep radio silence */
 #ifdef XINERAMA
@@ -2664,15 +2645,14 @@ ProcAllocColorCells(ClientPtr client)
     ColormapPtr pcmp;
     int rc;
 
-    REQUEST(xAllocColorCellsReq);
-
-    REQUEST_SIZE_MATCH(xAllocColorCellsReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorCellsReq);
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD16(colors);
+    X_REQUEST_FIELD_CARD16(planes);
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixAddAccess);
     if (rc == Success) {
         int npixels, nmasks;
-        long length;
-        Pixel *pmasks;
 
         npixels = stuff->colors;
         if (!npixels) {
@@ -2684,14 +2664,14 @@ ProcAllocColorCells(ClientPtr client)
             return BadValue;
         }
         nmasks = stuff->planes;
-        length = ((long) npixels + (long) nmasks) * sizeof(Pixel);
 
         x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 
-        Pixel *ppixels = x_rpcbuf_reserve(&rpcbuf, length);
+        Pixel *ppixels = x_rpcbuf_reserve_CARD32s(
+            &rpcbuf, (size_t) npixels + (size_t) nmasks);
         if (!ppixels)
             return BadAlloc;
-        pmasks = ppixels + npixels;
+        Pixel *pmasks = ppixels + npixels;
 
         if ((rc = AllocColorCells(client, pcmp, npixels, nmasks,
                                   (Bool) stuff->contiguous, ppixels, pmasks))) {
@@ -2706,11 +2686,8 @@ ProcAllocColorCells(ClientPtr client)
                 .nPixels = npixels,
                 .nMasks = nmasks
             };
-            if (client->swapped) {
-                swaps(&reply.nPixels);
-                swaps(&reply.nMasks);
-                SwapLongs(ppixels, length / 4);
-            }
+            X_REPLY_FIELD_CARD16(nPixels);
+            X_REPLY_FIELD_CARD16(nMasks);
 
             return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
         }
@@ -2740,7 +2717,6 @@ ProcAllocColorPlanes(ClientPtr client)
                                  client, DixAddAccess);
     if (rc == Success) {
         int npixels;
-        long length;
 
         npixels = stuff->colors;
         if (!npixels) {
@@ -2755,10 +2731,8 @@ ProcAllocColorPlanes(ClientPtr client)
         xAllocColorPlanesReply reply = {
             .nPixels = npixels
         };
-        length = (long) npixels *sizeof(Pixel);
-
         x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
-        Pixel *ppixels = x_rpcbuf_reserve(&rpcbuf, length);
+        Pixel *ppixels = x_rpcbuf_reserve_CARD32s(&rpcbuf, (size_t) npixels);
         if (!ppixels)
             return BadAlloc;
         if ((rc = AllocColorPlanes(client->index, pcmp, npixels,
@@ -2770,18 +2744,14 @@ ProcAllocColorPlanes(ClientPtr client)
             return rc;
         }
 
-        if (client->swapped) {
-            SwapLongs(ppixels, length / 4);
-            swaps(&reply.nPixels);
-            swapl(&reply.redMask);
-            swapl(&reply.greenMask);
-            swapl(&reply.blueMask);
-        }
-
 #ifdef XINERAMA
         if (PanoramiXIsDisabled() || !pcmp->pScreen->myNum)
 #endif /* XINERAMA */
         {
+            X_REPLY_FIELD_CARD16(nPixels);
+            X_REPLY_FIELD_CARD32(redMask);
+            X_REPLY_FIELD_CARD32(greenMask);
+            X_REPLY_FIELD_CARD32(blueMask);
             return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
         }
         x_rpcbuf_clear(&rpcbuf);
@@ -2861,13 +2831,16 @@ ProcStoreNamedColor(ClientPtr client)
     X_REQUEST_FIELD_CARD32(pixel);
     X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xStoreNamedColorReq, stuff->nbytes);
+    char *name;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(name, stuff->nbytes);
+    X_REQUEST_VAR_END();
     rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
                                  client, DixWriteAccess);
     if (rc == Success) {
         xColorItem def;
 
-        if (dixLookupBuiltinColor((char *) &stuff[1],
+        if (dixLookupBuiltinColor(name,
                                   stuff->nbytes,
                                   &def.red,
                                   &def.green,
@@ -2887,13 +2860,10 @@ ProcStoreNamedColor(ClientPtr client)
 int
 ProcQueryColors(ClientPtr client)
 {
-    REQUEST(xQueryColorsReq);
-    REQUEST_AT_LEAST_SIZE(xQueryColorsReq);
+    X_REQUEST_HEAD_AT_LEAST(xQueryColorsReq);
 
-    if (client->swapped) {
-        swapl(&stuff->cmap);
-        SwapRestL(stuff);
-    }
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_REST_CARD32();
 
     ColormapPtr pcmp;
     int rc;
@@ -2906,7 +2876,7 @@ ProcQueryColors(ClientPtr client)
             bytes_to_int32((client->req_len << 2) - sizeof(xQueryColorsReq));
 
         x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
-        xrgb *prgbs = x_rpcbuf_reserve0(&rpcbuf, count * sizeof(xrgb));
+        xrgb *prgbs = (xrgb *) x_rpcbuf_reserve_CARD16s(&rpcbuf, (size_t) count * 4);
         if (!prgbs && count)
             return BadAlloc;
         if ((rc =
@@ -2921,7 +2891,6 @@ ProcQueryColors(ClientPtr client)
 
         if (client->swapped) {
             swaps(&reply.nColors);
-            SwapShorts((short*)prgbs, count * 4); // xrgb = 4 shorts
         }
 
         return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
@@ -2935,15 +2904,15 @@ ProcQueryColors(ClientPtr client)
 int
 ProcLookupColor(ClientPtr client)
 {
-    REQUEST(xLookupColorReq);
-    REQUEST_AT_LEAST_SIZE(xLookupColorReq);
+    X_REQUEST_HEAD_AT_LEAST(xLookupColorReq);
 
-    if (client->swapped) {
-        swapl(&stuff->cmap);
-        swaps(&stuff->nbytes);
-    }
+    X_REQUEST_FIELD_CARD32(cmap);
+    X_REQUEST_FIELD_CARD16(nbytes);
 
-    REQUEST_FIXED_SIZE(xLookupColorReq, stuff->nbytes);
+    char *name;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(name, stuff->nbytes);
+    X_REQUEST_VAR_END();
 
     ColormapPtr pcmp;
     int rc = dixLookupResourceByType((void **) &pcmp, stuff->cmap, X11_RESTYPE_COLORMAP,
@@ -2954,7 +2923,7 @@ ProcLookupColor(ClientPtr client)
     }
 
     CARD16 exactRed, exactGreen, exactBlue;
-    if (!dixLookupBuiltinColor((char *) &stuff[1],
+    if (!dixLookupBuiltinColor(name,
                                stuff->nbytes,
                                &exactRed,
                                &exactGreen,
@@ -2975,14 +2944,12 @@ ProcLookupColor(ClientPtr client)
                                 &reply.screenBlue,
                                 pcmp->pVisual);
 
-    if (client->swapped) {
-        swaps(&reply.exactRed);
-        swaps(&reply.exactGreen);
-        swaps(&reply.exactBlue);
-        swaps(&reply.screenRed);
-        swaps(&reply.screenGreen);
-        swaps(&reply.screenBlue);
-    }
+    X_REPLY_FIELD_CARD16(exactRed);
+    X_REPLY_FIELD_CARD16(exactGreen);
+    X_REPLY_FIELD_CARD16(exactBlue);
+    X_REPLY_FIELD_CARD16(screenRed);
+    X_REPLY_FIELD_CARD16(screenGreen);
+    X_REPLY_FIELD_CARD16(screenBlue);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -2998,9 +2965,18 @@ ProcCreateCursor(ClientPtr client)
     CursorMetricRec cm;
     int rc;
 
-    REQUEST(xCreateCursorReq);
-
-    REQUEST_SIZE_MATCH(xCreateCursorReq);
+    X_REQUEST_HEAD_STRUCT(xCreateCursorReq);
+    X_REQUEST_FIELD_CARD32(cid);
+    X_REQUEST_FIELD_CARD32(source);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_FIELD_CARD16(foreRed);
+    X_REQUEST_FIELD_CARD16(foreGreen);
+    X_REQUEST_FIELD_CARD16(foreBlue);
+    X_REQUEST_FIELD_CARD16(backRed);
+    X_REQUEST_FIELD_CARD16(backGreen);
+    X_REQUEST_FIELD_CARD16(backBlue);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
     LEGAL_NEW_RESOURCE(stuff->cid, client);
 
     rc = dixLookupResourceByType((void **) &src, stuff->source, X11_RESTYPE_PIXMAP,
@@ -3083,22 +3059,19 @@ ProcCreateCursor(ClientPtr client)
 int
 ProcCreateGlyphCursor(ClientPtr client)
 {
-    REQUEST(xCreateGlyphCursorReq);
-    REQUEST_SIZE_MATCH(xCreateGlyphCursorReq);
+    X_REQUEST_HEAD_STRUCT(xCreateGlyphCursorReq);
 
-    if (client->swapped) {
-        swapl(&stuff->cid);
-        swapl(&stuff->source);
-        swapl(&stuff->mask);
-        swaps(&stuff->sourceChar);
-        swaps(&stuff->maskChar);
-        swaps(&stuff->foreRed);
-        swaps(&stuff->foreGreen);
-        swaps(&stuff->foreBlue);
-        swaps(&stuff->backRed);
-        swaps(&stuff->backGreen);
-        swaps(&stuff->backBlue);
-    }
+    X_REQUEST_FIELD_CARD32(cid);
+    X_REQUEST_FIELD_CARD32(source);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_FIELD_CARD16(sourceChar);
+    X_REQUEST_FIELD_CARD16(maskChar);
+    X_REQUEST_FIELD_CARD16(foreRed);
+    X_REQUEST_FIELD_CARD16(foreGreen);
+    X_REQUEST_FIELD_CARD16(foreBlue);
+    X_REQUEST_FIELD_CARD16(backRed);
+    X_REQUEST_FIELD_CARD16(backGreen);
+    X_REQUEST_FIELD_CARD16(backBlue);
 
     CursorPtr pCursor;
     int res;
@@ -3123,11 +3096,9 @@ ProcFreeCursor(ClientPtr client)
     CursorPtr pCursor;
     int rc;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     rc = dixLookupResourceByType((void **) &pCursor, stuff->id, X11_RESTYPE_CURSOR,
                                  client, DixDestroyAccess);
@@ -3152,8 +3123,10 @@ ProcQueryBestSize(ClientPtr client)
     ScreenPtr pScreen;
     int rc;
 
-    REQUEST(xQueryBestSizeReq);
-    REQUEST_SIZE_MATCH(xQueryBestSizeReq);
+    X_REQUEST_HEAD_STRUCT(xQueryBestSizeReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
 
     if ((stuff->class != CursorShape) &&
         (stuff->class != TileShape) && (stuff->class != StippleShape)) {
@@ -3179,10 +3152,8 @@ ProcQueryBestSize(ClientPtr client)
         .height = stuff->height
     };
 
-    if (client->swapped) {
-        swaps(&reply.width);
-        swaps(&reply.height);
-    }
+    X_REPLY_FIELD_CARD16(width);
+    X_REPLY_FIELD_CARD16(height);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -3190,13 +3161,10 @@ ProcQueryBestSize(ClientPtr client)
 int
 ProcSetScreenSaver(ClientPtr client)
 {
-    REQUEST(xSetScreenSaverReq);
-    REQUEST_SIZE_MATCH(xSetScreenSaverReq);
+    X_REQUEST_HEAD_STRUCT(xSetScreenSaverReq);
 
-    if (client->swapped) {
-        swaps(&stuff->timeout);
-        swaps(&stuff->interval);
-    }
+    X_REQUEST_FIELD_CARD16(timeout);
+    X_REQUEST_FIELD_CARD16(interval);
 
     int blankingOption, exposureOption;
 
@@ -3254,7 +3222,7 @@ ProcSetScreenSaver(ClientPtr client)
 int
 ProcGetScreenSaver(ClientPtr client)
 {
-    REQUEST_SIZE_MATCH(xReq);
+    X_REQUEST_HEAD_STRUCT(xReq);
 
     DIX_FOR_EACH_SCREEN({
         int rc = dixCallScreensaverAccessCallback(client, walkScreen, DixGetAttrAccess);
@@ -3269,10 +3237,8 @@ ProcGetScreenSaver(ClientPtr client)
         .allowExposures = ScreenSaverAllowExposures
     };
 
-    if (client->swapped) {
-        swaps(&reply.timeout);
-        swaps(&reply.interval);
-    }
+    X_REPLY_FIELD_CARD16(timeout);
+    X_REPLY_FIELD_CARD16(interval);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -3280,16 +3246,20 @@ ProcGetScreenSaver(ClientPtr client)
 int
 ProcChangeHosts(ClientPtr client)
 {
-    REQUEST(xChangeHostsReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeHostsReq);
+    X_REQUEST_FIELD_CARD16(hostLength);
 
-    REQUEST_FIXED_SIZE(xChangeHostsReq, stuff->hostLength);
+    void *host;
+    X_REQUEST_VAR_BEGIN();
+    X_REQUEST_VAR_FIELD(host, stuff->hostLength);
+    X_REQUEST_VAR_END();
 
     if (stuff->mode == HostInsert)
         return AddHost(client, (int) stuff->hostFamily,
-                       stuff->hostLength, (void *) &stuff[1]);
+                       stuff->hostLength, host);
     if (stuff->mode == HostDelete)
         return RemoveHost(client, (int) stuff->hostFamily,
-                          stuff->hostLength, (void *) &stuff[1]);
+                          stuff->hostLength, host);
     client->errorValue = stuff->mode;
     return BadValue;
 }
@@ -3301,9 +3271,7 @@ ProcListHosts(ClientPtr client)
     BOOL enabled;
     void *pdata;
 
-    /* REQUEST(xListHostsReq); */
-
-    REQUEST_SIZE_MATCH(xListHostsReq);
+    X_REQUEST_HEAD_STRUCT(xListHostsReq);
 
     /* untrusted clients can't list hosts */
     result = dixCallServerAccessCallback(client, DixReadAccess);
@@ -3344,9 +3312,7 @@ ProcListHosts(ClientPtr client)
 int
 ProcChangeAccessControl(ClientPtr client)
 {
-    REQUEST(xSetAccessControlReq);
-
-    REQUEST_SIZE_MATCH(xSetAccessControlReq);
+    X_REQUEST_HEAD_STRUCT(xSetAccessControlReq);
     if ((stuff->mode != EnableAccess) && (stuff->mode != DisableAccess)) {
         client->errorValue = stuff->mode;
         return BadValue;
@@ -3377,11 +3343,9 @@ CloseDownRetainedResources(void)
 int
 ProcKillClient(ClientPtr client)
 {
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
-    if (client->swapped)
-        swapl(&stuff->id);
+    X_REQUEST_FIELD_CARD32(id);
 
     ClientPtr killclient;
     int rc;
@@ -3414,9 +3378,8 @@ ProcSetFontPath(ClientPtr client)
     long nfonts;
     int n;
 
-    REQUEST(xSetFontPathReq);
-
-    REQUEST_AT_LEAST_SIZE(xSetFontPathReq);
+    X_REQUEST_HEAD_AT_LEAST(xSetFontPathReq);
+    X_REQUEST_FIELD_CARD16(nFonts);
 
     nbytes = (client->req_len << 2) - sizeof(xSetFontPathReq);
     total = nbytes;
@@ -3436,8 +3399,7 @@ ProcSetFontPath(ClientPtr client)
 int
 ProcGetFontPath(ClientPtr client)
 {
-    /* REQUEST (xReq); */
-    REQUEST_SIZE_MATCH(xReq);
+    X_REQUEST_HEAD_STRUCT(xReq);
 
     int rc = dixCallServerAccessCallback(client, DixGetAttrAccess);
     if (rc != Success)
@@ -3449,9 +3411,7 @@ ProcGetFontPath(ClientPtr client)
         .nPaths = FillFontPath(&rpcbuf)
     };
 
-    if (client->swapped) {
-        swaps(&reply.nPaths);
-    }
+    X_REPLY_FIELD_CARD16(nPaths);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -3461,8 +3421,7 @@ ProcChangeCloseDownMode(ClientPtr client)
 {
     int rc;
 
-    REQUEST(xSetCloseDownModeReq);
-    REQUEST_SIZE_MATCH(xSetCloseDownModeReq);
+    X_REQUEST_HEAD_STRUCT(xSetCloseDownModeReq);
 
     rc = dixCallClientAccessCallback(client, client, DixManageAccess);
     if (rc != Success)
@@ -3484,9 +3443,7 @@ ProcForceScreenSaver(ClientPtr client)
 {
     int rc;
 
-    REQUEST(xForceScreenSaverReq);
-
-    REQUEST_SIZE_MATCH(xForceScreenSaverReq);
+    X_REQUEST_HEAD_STRUCT(xForceScreenSaverReq);
 
     if ((stuff->mode != ScreenSaverReset) && (stuff->mode != ScreenSaverActive)) {
         client->errorValue = stuff->mode;
@@ -3501,7 +3458,7 @@ ProcForceScreenSaver(ClientPtr client)
 int
 ProcNoOperation(ClientPtr client)
 {
-    REQUEST_AT_LEAST_SIZE(xReq);
+    X_REQUEST_HEAD_AT_LEAST(xReq);
 
     /* noop -- don't do anything */
     return Success;
@@ -4137,3 +4094,5 @@ bool dixAnyOtherGrabbed(ClientPtr client)
             (grabClient != NULL) &&
             (grabClient != client));
 }
+
+

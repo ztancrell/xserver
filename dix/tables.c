@@ -334,17 +334,17 @@ int (*ProcVector[256]) (ClientPtr /* client */) = {
 int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcBadRequest,
     ProcCreateWindow,
-    SProcChangeWindowAttributes,
+    ProcChangeWindowAttributes,
     ProcGetWindowAttributes,
     ProcDestroyWindow,
     ProcDestroySubwindows,              /* 5 */
     ProcChangeSaveSet,
-    SProcReparentWindow,
+    ProcReparentWindow,
     ProcMapWindow,
     ProcMapSubwindows,
     ProcUnmapWindow,                    /* 10 */
     ProcUnmapSubwindows,
-    SProcConfigureWindow,
+    ProcConfigureWindow,
     ProcCirculateWindow,
     ProcGetGeometry,
     ProcQueryTree,                      /* 15 */
@@ -362,8 +362,8 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcUngrabPointer,
     ProcGrabButton,
     SProcUngrabButton,
-    SProcChangeActivePointerGrab,       /* 30 */
-    SProcGrabKeyboard,
+    ProcChangeActivePointerGrab,        /* 30 */
+    ProcGrabKeyboard,
     ProcUngrabKeyboard,
     ProcGrabKey,
     SProcUngrabKey,
@@ -372,7 +372,7 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcUngrabServer,
     ProcQueryPointer,
     ProcGetMotionEvents,
-    SProcTranslateCoords,               /*40 */
+    ProcTranslateCoords,                /*40 */
     ProcWarpPointer,
     SProcSetInputFocus,
     ProcGetInputFocus,
@@ -381,17 +381,17 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcCloseFont,
     ProcQueryFont,
     ProcQueryTextExtents,
-    SProcListFonts,
-    SProcListFontsWithInfo,             /* 50 */
-    SProcSetFontPath,
+    ProcListFonts,
+    ProcListFontsWithInfo,             /* 50 */
+    ProcSetFontPath,
     ProcGetFontPath,
     ProcCreatePixmap,
     ProcFreePixmap,
     ProcCreateGC,                      /* 55 */
-    SProcChangeGC,
+    ProcChangeGC,
     ProcCopyGC,
     ProcSetDashes,
-    SProcSetClipRectangles,
+    ProcSetClipRectangles,
     ProcFreeGC,                         /* 60 */
     ProcClearToBackground,
     ProcCopyArea,
@@ -401,10 +401,10 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcPolySegment,
     ProcPolyRectangle,
     ProcPolyArc,
-    SProcFillPoly,
+    ProcFillPoly,
     ProcPolyFillRectangle,              /* 70 */
     ProcPolyFillArc,
-    SProcPutImage,
+    ProcPutImage,
     ProcGetImage,
     ProcPolyText,
     ProcPolyText,                       /* 75 */
@@ -412,36 +412,36 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcImageText16,
     ProcCreateColormap,
     ProcFreeColormap,
-    SProcCopyColormapAndFree,           /* 80 */
+    ProcCopyColormapAndFree,           /* 80 */
     ProcInstallColormap,
     ProcUninstallColormap,
     ProcListInstalledColormaps,
     ProcAllocColor,
     ProcAllocNamedColor,               /* 85 */
-    SProcAllocColorCells,
+    ProcAllocColorCells,
     ProcAllocColorPlanes,
     ProcFreeColors,
     ProcStoreColors,
     ProcStoreNamedColor,               /* 90 */
     ProcQueryColors,
     ProcLookupColor,
-    SProcCreateCursor,
+    ProcCreateCursor,
     ProcCreateGlyphCursor,
     ProcFreeCursor,                     /* 95 */
     ProcRecolorCursor,
-    SProcQueryBestSize,
+    ProcQueryBestSize,
     ProcQueryExtension,
     ProcListExtensions,
     ProcChangeKeyboardMapping,         /* 100 */
     ProcGetKeyboardMapping,
-    SProcChangeKeyboardControl,
+    ProcChangeKeyboardControl,
     ProcGetKeyboardControl,
     ProcBell,
     ProcChangePointerControl,          /* 105 */
     ProcGetPointerControl,
     ProcSetScreenSaver,
     ProcGetScreenSaver,
-    SProcChangeHosts,
+    ProcChangeHosts,
     ProcListHosts,                      /* 110 */
     ProcChangeAccessControl,
     ProcChangeCloseDownMode,

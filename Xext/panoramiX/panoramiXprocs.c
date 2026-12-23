@@ -29,6 +29,8 @@ Equipment Corporation.
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <X11/X.h>
 #include <X11/Xproto.h>
 
@@ -38,6 +40,8 @@ Equipment Corporation.
 #include "dix/screenint_priv.h"
 #include "dix/server_priv.h"
 #include "dix/window_priv.h"
+#include "dix/pixmap_priv.h"
+#include "dix/gc_priv.h"
 #include "include/misc.h"
 #include "os/osdep.h"
 #include "os/mathx_priv.h"
@@ -68,13 +72,24 @@ PanoramiXCreateWindow(ClientPtr client)
     PanoramiXRes *bordPix = NULL;
     PanoramiXRes *cmap = NULL;
 
-    REQUEST(xCreateWindowReq);
+    X_REQUEST_HEAD_AT_LEAST(xCreateWindowReq);
+    X_REQUEST_FIELD_CARD32(wid);
+    X_REQUEST_FIELD_CARD32(parent);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+    X_REQUEST_FIELD_CARD16(borderWidth);
+    X_REQUEST_FIELD_CARD16(class);
+    X_REQUEST_FIELD_CARD32(visual);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
+
     int pback_offset = 0, pbord_offset = 0, cmap_offset = 0;
     int result, len;
     int orig_x, orig_y;
     XID orig_visual, tmp;
-
-    REQUEST_AT_LEAST_SIZE(xCreateWindowReq);
+    CARD16 win_class = stuff->class;
 
     len = client->req_len - bytes_to_int32(sizeof(xCreateWindowReq));
     if (Ones(stuff->mask) != len)
@@ -85,11 +100,13 @@ PanoramiXCreateWindow(ClientPtr client)
     if (result != Success)
         return result;
 
-    if (stuff->class == CopyFromParent)
-        stuff->class = parent->u.win.class;
+    if (win_class == CopyFromParent) {
+        win_class = parent->u.win.class;
+    }
 
-    if ((stuff->class == InputOnly) && (stuff->mask & (~INPUTONLY_LEGAL_MASK)))
+    if ((win_class == InputOnly) && (stuff->mask & (~INPUTONLY_LEGAL_MASK))) {
         return BadMatch;
+    }
 
     if ((Mask) stuff->mask & CWBackPixmap) {
         pback_offset = Ones((Mask) stuff->mask & (CWBackPixmap - 1));
@@ -128,41 +145,61 @@ PanoramiXCreateWindow(ClientPtr client)
 
     newWin->type = XRT_WINDOW;
     newWin->u.win.visibility = VisibilityNotViewable;
-    newWin->u.win.class = stuff->class;
+    newWin->u.win.class = win_class;
     newWin->u.win.root = FALSE;
     panoramix_setup_ids(newWin, client, stuff->wid);
 
-    if (stuff->class == InputOnly)
-        stuff->visual = CopyFromParent;
-    orig_visual = stuff->visual;
+    orig_visual = win_class == InputOnly ? CopyFromParent : stuff->visual;
     orig_x = stuff->x;
     orig_y = stuff->y;
 
-    ScreenPtr masterScreen = dixGetMasterScreen();
+    XID *orig_xids = NULL;
+    XID *screen_xids = NULL;
+    if (len) {
+        orig_xids = malloc((size_t)len * sizeof(*orig_xids));
+        screen_xids = malloc((size_t)len * sizeof(*screen_xids));
+        if (!orig_xids || !screen_xids) {
+            free(orig_xids);
+            free(screen_xids);
+            free(newWin);
+            return BadAlloc;
+        }
+        memcpy(orig_xids, &stuff[1], (size_t)len * sizeof(*orig_xids));
+    }
 
+    ScreenPtr masterScreen = dixGetMasterScreen();
     Bool parentIsRoot = (stuff->parent == masterScreen->root->drawable.id)
                      || (stuff->parent == masterScreen->screensaver.wid);
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->wid = newWin->info[walkScreenIdx].id;
-        stuff->parent = parent->info[walkScreenIdx].id;
-        if (parentIsRoot) {
-            stuff->x = orig_x - walkScreen->x;
-            stuff->y = orig_y - walkScreen->y;
+        if (len) {
+            memcpy(screen_xids, orig_xids, (size_t)len * sizeof(*screen_xids));
         }
-        if (backPix)
-            *((CARD32 *) &stuff[1] + pback_offset) = backPix->info[walkScreenIdx].id;
-        if (bordPix)
-            *((CARD32 *) &stuff[1] + pbord_offset) = bordPix->info[walkScreenIdx].id;
-        if (cmap)
-            *((CARD32 *) &stuff[1] + cmap_offset) = cmap->info[walkScreenIdx].id;
-        if (orig_visual != CopyFromParent)
-            stuff->visual = PanoramiXTranslateVisualID(walkScreenIdx, orig_visual);
-        result = DoCreateWindowReq(client, stuff, (XID*)&stuff[1]);
-        if (result != Success)
+        if (backPix) {
+            screen_xids[pback_offset] = backPix->info[walkScreenIdx].id;
+        }
+        if (bordPix) {
+            screen_xids[pbord_offset] = bordPix->info[walkScreenIdx].id;
+        }
+        if (cmap) {
+            screen_xids[cmap_offset] = cmap->info[walkScreenIdx].id;
+        }
+        VisualID visual = orig_visual == CopyFromParent ? CopyFromParent :
+            PanoramiXTranslateVisualID(walkScreenIdx, orig_visual);
+        int x = parentIsRoot ? orig_x - walkScreen->x : orig_x;
+        int y = parentIsRoot ? orig_y - walkScreen->y : orig_y;
+        result = DoCreateWindowReq(client, newWin->info[walkScreenIdx].id,
+                                   parent->info[walkScreenIdx].id, x, y,
+                                   stuff->width, stuff->height,
+                                   stuff->borderWidth, win_class, stuff->mask,
+                                   screen_xids, stuff->depth, visual);
+        if (result != Success) {
             break;
+        }
     });
 
+    free(orig_xids);
+    free(screen_xids);
     if (result == Success)
         AddResource(newWin->info[0].id, XRT_WINDOW, newWin);
     else
@@ -179,12 +216,16 @@ PanoramiXChangeWindowAttributes(ClientPtr client)
     PanoramiXRes *bordPix = NULL;
     PanoramiXRes *cmap = NULL;
 
-    REQUEST(xChangeWindowAttributesReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeWindowAttributesReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(valueMask);
+    X_REQUEST_REST_CARD32();
+
     int pback_offset = 0, pbord_offset = 0, cmap_offset = 0;
     int result, len;
     XID tmp;
-
-    REQUEST_AT_LEAST_SIZE(xChangeWindowAttributesReq);
+    XID *screen_values = NULL;
+    Mask access_mode;
 
     len = client->req_len - bytes_to_int32(sizeof(xChangeWindowAttributesReq));
     if (Ones(stuff->valueMask) != len)
@@ -231,17 +272,45 @@ PanoramiXChangeWindowAttributes(ClientPtr client)
         }
     }
 
+    if (len) {
+        screen_values = malloc((size_t)len * sizeof(*screen_values));
+        if (!screen_values) {
+            return BadAlloc;
+        }
+    }
+
+    access_mode = (stuff->valueMask & CWEventMask) ? DixReceiveAccess : 0;
+    access_mode |= (stuff->valueMask & ~CWEventMask) ? DixSetAttrAccess : 0;
+
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->window = win->info[walkScreenIdx].id;
-        if (backPix)
-            *((CARD32 *) &stuff[1] + pback_offset) = backPix->info[walkScreenIdx].id;
-        if (bordPix)
-            *((CARD32 *) &stuff[1] + pbord_offset) = bordPix->info[walkScreenIdx].id;
-        if (cmap)
-            *((CARD32 *) &stuff[1] + cmap_offset) = cmap->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_ChangeWindowAttributes]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, access_mode);
+        if (result != Success)
+            break;
+
+        if (len) {
+            memcpy(screen_values, &stuff[1],
+                   (size_t)len * sizeof(*screen_values));
+        }
+        if (backPix) {
+            screen_values[pback_offset] = backPix->info[walkScreenIdx].id;
+        }
+        if (bordPix) {
+            screen_values[pbord_offset] = bordPix->info[walkScreenIdx].id;
+        }
+        if (cmap) {
+            screen_values[cmap_offset] = cmap->info[walkScreenIdx].id;
+        }
+
+        result = ChangeWindowAttributes(pWin, stuff->valueMask,
+                                        screen_values, client);
+        if (result != Success)
+            break;
     });
 
+    free(screen_values);
     return result;
 }
 
@@ -251,9 +320,8 @@ PanoramiXDestroyWindow(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id, XRT_WINDOW,
                                      client, DixDestroyAccess);
@@ -261,14 +329,16 @@ PanoramiXDestroyWindow(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_DestroyWindow]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixDestroyAccess);
+        if (result != Success)
+            break;
+        result = DoDestroyWindowReq(client, pWin);
         if (result != Success)
             break;
     });
-
-    /* Since ProcDestroyWindow is using FreeResource, it will free
-       our resource for us on the last pass through the loop above */
 
     return result;
 }
@@ -279,9 +349,8 @@ PanoramiXDestroySubwindows(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id, XRT_WINDOW,
                                      client, DixDestroyAccess);
@@ -289,14 +358,16 @@ PanoramiXDestroySubwindows(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_DestroySubwindows]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixRemoveAccess);
+        if (result != Success)
+            break;
+        result = DestroySubwindows(pWin, client);
         if (result != Success)
             break;
     });
-
-    /* DestroySubwindows is using FreeResource which will free
-       our resources for us on the last pass through the loop above */
 
     return result;
 }
@@ -307,9 +378,8 @@ PanoramiXChangeSaveSet(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xChangeSaveSetReq);
-
-    REQUEST_SIZE_MATCH(xChangeSaveSetReq);
+    X_REQUEST_HEAD_STRUCT(xChangeSaveSetReq);
+    X_REQUEST_FIELD_CARD32(window);
 
     result = dixLookupResourceByType((void **) &win, stuff->window,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -317,8 +387,13 @@ PanoramiXChangeSaveSet(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->window = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_ChangeSaveSet]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixManageAccess);
+        if (result != Success)
+            break;
+        result = DoChangeSaveSetReq(client, pWin, stuff->mode);
         if (result != Success)
             break;
     });
@@ -333,9 +408,11 @@ PanoramiXReparentWindow(ClientPtr client)
     int result;
     int x, y;
 
-    REQUEST(xReparentWindowReq);
-
-    REQUEST_SIZE_MATCH(xReparentWindowReq);
+    X_REQUEST_HEAD_STRUCT(xReparentWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(parent);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
 
     result = dixLookupResourceByType((void **) &win, stuff->window,
                                      XRT_WINDOW, client, DixWriteAccess);
@@ -362,6 +439,12 @@ PanoramiXReparentWindow(ClientPtr client)
             stuff->x = x - walkScreen->x;
             stuff->y = y - walkScreen->y;
         }
+        X_REQUEST_FIELD_CARD32(window);
+        X_REQUEST_FIELD_CARD32(parent);
+        X_REQUEST_FIELD_CARD16(x);
+        /* The core handler swaps these fields on entry; keep client->swapped
+           set so events generated by ReparentWindow use the client's byte order. */
+        X_REQUEST_FIELD_CARD16(y);
         result = (*SavedProcVector[X_ReparentWindow]) (client);
         if (result != Success)
             break;
@@ -376,9 +459,8 @@ PanoramiXMapWindow(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -386,10 +468,13 @@ PanoramiXMapWindow(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_MapWindow]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixShowAccess);
         if (result != Success)
             break;
+        MapWindow(pWin, client);
     });
 
     return result;
@@ -401,9 +486,8 @@ PanoramiXMapSubwindows(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -411,10 +495,13 @@ PanoramiXMapSubwindows(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_MapSubwindows]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixListAccess);
         if (result != Success)
             break;
+        MapSubwindows(pWin, client);
     });
 
     return result;
@@ -426,9 +513,8 @@ PanoramiXUnmapWindow(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -436,10 +522,13 @@ PanoramiXUnmapWindow(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_UnmapWindow]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixHideAccess);
         if (result != Success)
             break;
+        UnmapWindow(pWin, FALSE);
     });
 
     return result;
@@ -451,9 +540,8 @@ PanoramiXUnmapSubwindows(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &win, stuff->id,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -461,10 +549,13 @@ PanoramiXUnmapSubwindows(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->id = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_UnmapSubwindows]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id,
+                                 client, DixListAccess);
         if (result != Success)
             break;
+        UnmapSubwindows(pWin);
     });
 
     return result;
@@ -475,21 +566,22 @@ PanoramiXConfigureWindow(ClientPtr client)
 {
     PanoramiXRes *win;
     PanoramiXRes *sib = NULL;
-    WindowPtr pWin;
+    WindowPtr masterWin;
     int result, len, sib_offset = 0, x = 0, y = 0;
     int x_offset = -1;
     int y_offset = -1;
+    XID *screen_values = NULL;
 
-    REQUEST(xConfigureWindowReq);
-
-    REQUEST_AT_LEAST_SIZE(xConfigureWindowReq);
+    X_REQUEST_HEAD_AT_LEAST(xConfigureWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD16(mask);
+    X_REQUEST_REST_CARD32();
 
     len = client->req_len - bytes_to_int32(sizeof(xConfigureWindowReq));
     if (Ones(stuff->mask) != len)
         return BadLength;
 
-    /* because we need the parent */
-    result = dixLookupResourceByType((void **) &pWin, stuff->window,
+    result = dixLookupResourceByType((void **) &masterWin, stuff->window,
                                      X11_RESTYPE_WINDOW, client, DixWriteAccess);
     if (result != Success)
         return result;
@@ -513,33 +605,54 @@ PanoramiXConfigureWindow(ClientPtr client)
 
     ScreenPtr masterScreen = dixGetMasterScreen();
 
-    if (pWin->parent && ((pWin->parent == masterScreen->root) ||
-                         (pWin->parent->drawable.id == masterScreen->screensaver.wid))) {
+    if (masterWin->parent &&
+        ((masterWin->parent == masterScreen->root) ||
+         (masterWin->parent->drawable.id == masterScreen->screensaver.wid))) {
         if ((Mask) stuff->mask & CWX) {
-            x_offset = 0;
-            x = *((CARD32 *) &stuff[1]);
+            x_offset = Ones((Mask) stuff->mask & (CWX - 1));
+            x = *((CARD32 *) &stuff[1] + x_offset);
         }
         if ((Mask) stuff->mask & CWY) {
-            y_offset = (x_offset == -1) ? 0 : 1;
+            y_offset = Ones((Mask) stuff->mask & (CWY - 1));
             y = *((CARD32 *) &stuff[1] + y_offset);
         }
+    }
+
+    if (len) {
+        screen_values = malloc((size_t)len * sizeof(*screen_values));
+        if (!screen_values)
+            return BadAlloc;
     }
 
     /* have to go forward or you get expose events before
        ConfigureNotify events */
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->window = win->info[walkScreenIdx].id;
-        if (sib)
-            *((CARD32 *) &stuff[1] + sib_offset) = sib->info[walkScreenIdx].id;
-        if (x_offset >= 0)
-            *((CARD32 *) &stuff[1] + x_offset) = x - walkScreen->x;
-        if (y_offset >= 0)
-            *((CARD32 *) &stuff[1] + y_offset) = y - walkScreen->y;
-        result = (*SavedProcVector[X_ConfigureWindow]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id, client,
+                                 DixManageAccess | DixSetAttrAccess);
+        if (result != Success)
+            break;
+
+        if (len) {
+            memcpy(screen_values, &stuff[1],
+                   (size_t)len * sizeof(*screen_values));
+        }
+        if (sib) {
+            screen_values[sib_offset] = sib->info[walkScreenIdx].id;
+        }
+        if (x_offset >= 0) {
+            screen_values[x_offset] = x - walkScreen->x;
+        }
+        if (y_offset >= 0) {
+            screen_values[y_offset] = y - walkScreen->y;
+        }
+        result = ConfigureWindow(pWin, (Mask) stuff->mask, screen_values, client);
         if (result != Success)
             break;
     });
 
+    free(screen_values);
     return result;
 }
 
@@ -549,9 +662,14 @@ PanoramiXCirculateWindow(ClientPtr client)
     PanoramiXRes *win;
     int result;
 
-    REQUEST(xCirculateWindowReq);
+    X_REQUEST_HEAD_STRUCT(xCirculateWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
 
-    REQUEST_SIZE_MATCH(xCirculateWindowReq);
+    if ((stuff->direction != RaiseLowest) &&
+        (stuff->direction != LowerHighest)) {
+        client->errorValue = stuff->direction;
+        return BadValue;
+    }
 
     result = dixLookupResourceByType((void **) &win, stuff->window,
                                      XRT_WINDOW, client, DixWriteAccess);
@@ -559,10 +677,13 @@ PanoramiXCirculateWindow(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_FORWARD({
-        stuff->window = win->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_CirculateWindow]) (client);
+        WindowPtr pWin;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id, client,
+                                 DixManageAccess);
         if (result != Success)
             break;
+        CirculateWindow(pWin, (int) stuff->direction, client);
     });
 
     return result;
@@ -573,8 +694,8 @@ PanoramiXGetGeometry(ClientPtr client)
 {
     DrawablePtr pDraw;
 
-    REQUEST(xResourceReq);
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     X_CALL_CHECK_ERR(dixLookupDrawable(&pDraw, stuff->id, client, M_ANY, DixGetAttrAccess));
 
@@ -607,14 +728,12 @@ PanoramiXGetGeometry(ClientPtr client)
         reply.borderWidth = pWin->borderWidth;
     }
 
-    if (client->swapped) {
-        swapl(&reply.root);
-        swaps(&reply.x);
-        swaps(&reply.y);
-        swaps(&reply.width);
-        swaps(&reply.height);
-        swaps(&reply.borderWidth);
-    }
+    X_REPLY_FIELD_CARD32(root);
+    X_REPLY_FIELD_CARD16(x);
+    X_REPLY_FIELD_CARD16(y);
+    X_REPLY_FIELD_CARD16(width);
+    X_REPLY_FIELD_CARD16(height);
+    X_REPLY_FIELD_CARD16(borderWidth);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -624,10 +743,12 @@ PanoramiXTranslateCoords(ClientPtr client)
 {
     INT16 x, y;
 
-    REQUEST(xTranslateCoordsReq);
+    X_REQUEST_HEAD_STRUCT(xTranslateCoordsReq);
+    X_REQUEST_FIELD_CARD32(srcWid);
+    X_REQUEST_FIELD_CARD32(dstWid);
+    X_REQUEST_FIELD_CARD16(srcX);
+    X_REQUEST_FIELD_CARD16(srcY);
     WindowPtr pWin, pDst;
-
-    REQUEST_SIZE_MATCH(xTranslateCoordsReq);
 
     X_CALL_CHECK_ERR(dixLookupWindow(&pWin, stuff->srcWid, client, DixReadAccess));
     X_CALL_CHECK_ERR(dixLookupWindow(&pDst, stuff->dstWid, client, DixReadAccess));
@@ -687,11 +808,9 @@ PanoramiXTranslateCoords(ClientPtr client)
         .child = child
     };
 
-    if (client->swapped) {
-        swapl(&reply.child);
-        swaps(&reply.dstX);
-        swaps(&reply.dstY);
-    }
+    X_REPLY_FIELD_CARD32(child);
+    X_REPLY_FIELD_CARD16(dstX);
+    X_REPLY_FIELD_CARD16(dstY);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -702,10 +821,14 @@ PanoramiXCreatePixmap(ClientPtr client)
     PanoramiXRes *refDraw, *newPix;
     int result;
 
-    REQUEST(xCreatePixmapReq);
+    X_REQUEST_HEAD_STRUCT(xCreatePixmapReq);
+    X_REQUEST_FIELD_CARD32(pid);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
 
-    REQUEST_SIZE_MATCH(xCreatePixmapReq);
     client->errorValue = stuff->pid;
+    LEGAL_NEW_RESOURCE(stuff->pid, client);
 
     result = dixLookupResourceByClass((void **) &refDraw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixReadAccess);
@@ -719,20 +842,38 @@ PanoramiXCreatePixmap(ClientPtr client)
     newPix->u.pix.shared = FALSE;
     panoramix_setup_ids(newPix, client, stuff->pid);
 
+    int created = 0;
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->pid = newPix->info[walkScreenIdx].id;
-        stuff->drawable = refDraw->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_CreatePixmap]) (client);
-        if (result != Success)
+        result = DoCreatePixmapReq(client, newPix->info[walkScreenIdx].id,
+                                   refDraw->info[walkScreenIdx].id,
+                                   stuff->depth, stuff->width, stuff->height);
+        if (result != Success) {
             break;
+        }
+        created++;
     });
 
-    if (result == Success)
-        AddResource(newPix->info[0].id, XRT_PIXMAP, newPix);
-    else
-        free(newPix);
+    if (result != Success) {
+        int remaining = created;
 
-    return result;
+        XINERAMA_FOR_EACH_SCREEN_BACKWARD({
+            if (remaining > 0) {
+                FreeResource(newPix->info[walkScreenIdx].id, X11_RESTYPE_NONE);
+                remaining--;
+            }
+        });
+        free(newPix);
+        return result;
+    }
+    if (!AddResource(newPix->info[0].id, XRT_PIXMAP, newPix)) {
+        XINERAMA_FOR_EACH_SCREEN_BACKWARD({
+            FreeResource(newPix->info[walkScreenIdx].id, X11_RESTYPE_NONE);
+        });
+        free(newPix);
+        return BadAlloc;
+    }
+
+    return Success;
 }
 
 int
@@ -741,9 +882,8 @@ PanoramiXFreePixmap(ClientPtr client)
     PanoramiXRes *pix;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     client->errorValue = stuff->id;
 
@@ -753,14 +893,17 @@ PanoramiXFreePixmap(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->id = pix->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_FreePixmap]) (client);
+        PixmapPtr pMap;
+
+        client->errorValue = pix->info[walkScreenIdx].id;
+        result = dixLookupResourceByType((void **) &pMap,
+                                         pix->info[walkScreenIdx].id,
+                                         X11_RESTYPE_PIXMAP, client,
+                                         DixDestroyAccess);
         if (result != Success)
             break;
+        FreeResource(pix->info[walkScreenIdx].id, X11_RESTYPE_NONE);
     });
-
-    /* Since ProcFreePixmap is using FreeResource, it will free
-       our resource for us on the last pass through the loop above */
 
     return result;
 }
@@ -774,12 +917,14 @@ PanoramiXCreateGC(ClientPtr client)
     PanoramiXRes *tile = NULL;
     PanoramiXRes *clip = NULL;
 
-    REQUEST(xCreateGCReq);
+    X_REQUEST_HEAD_AT_LEAST(xCreateGCReq);
+    X_REQUEST_FIELD_CARD32(drawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
     int tile_offset = 0, stip_offset = 0, clip_offset = 0;
     int result, len;
     XID tmp;
-
-    REQUEST_AT_LEAST_SIZE(xCreateGCReq);
 
     client->errorValue = stuff->gc;
     len = client->req_len - bytes_to_int32(sizeof(xCreateGCReq));
@@ -822,29 +967,81 @@ PanoramiXCreateGC(ClientPtr client)
     if (!(newGC = calloc(1, sizeof(PanoramiXRes))))
         return BadAlloc;
 
+    XID *screen_values = NULL;
+    if (len) {
+        screen_values = malloc((size_t) len * sizeof(*screen_values));
+        if (!screen_values) {
+            free(newGC);
+            return BadAlloc;
+        }
+    }
+
     newGC->type = XRT_GC;
     panoramix_setup_ids(newGC, client, stuff->gc);
 
+    int created = 0;
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->gc = newGC->info[walkScreenIdx].id;
-        stuff->drawable = refDraw->info[walkScreenIdx].id;
-        if (tile)
-            *((CARD32 *) &stuff[1] + tile_offset) = tile->info[walkScreenIdx].id;
-        if (stip)
-            *((CARD32 *) &stuff[1] + stip_offset) = stip->info[walkScreenIdx].id;
-        if (clip)
-            *((CARD32 *) &stuff[1] + clip_offset) = clip->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_CreateGC]) (client);
+        DrawablePtr pDraw;
+        GCPtr pGC;
+        XID gcid = newGC->info[walkScreenIdx].id;
+        int error;
+
+        client->errorValue = gcid;
+        if (!LegalNewID(gcid, client)) {
+            result = BadIDChoice;
+            break;
+        }
+        result = dixLookupDrawable(&pDraw, refDraw->info[walkScreenIdx].id,
+                                   client, 0, DixGetAttrAccess);
         if (result != Success)
             break;
+
+        if (len) {
+            memcpy(screen_values, &stuff[1],
+                   (size_t) len * sizeof(*screen_values));
+        }
+        if (tile)
+            screen_values[tile_offset] = tile->info[walkScreenIdx].id;
+        if (stip)
+            screen_values[stip_offset] = stip->info[walkScreenIdx].id;
+        if (clip)
+            screen_values[clip_offset] = clip->info[walkScreenIdx].id;
+
+        pGC = CreateGC(pDraw, stuff->mask, screen_values, &error, gcid, client);
+        if (error != Success) {
+            result = error;
+            break;
+        }
+        if (!AddResource(gcid, X11_RESTYPE_GC, pGC)) {
+            FreeGC(pGC, gcid);
+            result = BadAlloc;
+            break;
+        }
+        created++;
     });
 
-    if (result == Success)
-        AddResource(newGC->info[0].id, XRT_GC, newGC);
-    else
-        free(newGC);
+    free(screen_values);
+    if (result != Success) {
+        int remaining = created;
 
-    return result;
+        XINERAMA_FOR_EACH_SCREEN_BACKWARD({
+            if (remaining > 0) {
+                FreeResource(newGC->info[walkScreenIdx].id, X11_RESTYPE_NONE);
+                remaining--;
+            }
+        });
+        free(newGC);
+        return result;
+    }
+    if (!AddResource(newGC->info[0].id, XRT_GC, newGC)) {
+        XINERAMA_FOR_EACH_SCREEN_BACKWARD({
+            FreeResource(newGC->info[walkScreenIdx].id, X11_RESTYPE_NONE);
+        });
+        free(newGC);
+        return BadAlloc;
+    }
+
+    return Success;
 }
 
 int
@@ -855,12 +1052,14 @@ PanoramiXChangeGC(ClientPtr client)
     PanoramiXRes *tile = NULL;
     PanoramiXRes *clip = NULL;
 
-    REQUEST(xChangeGCReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeGCReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
+
     int tile_offset = 0, stip_offset = 0, clip_offset = 0;
     int result, len;
     XID tmp;
-
-    REQUEST_AT_LEAST_SIZE(xChangeGCReq);
 
     len = client->req_len - bytes_to_int32(sizeof(xChangeGCReq));
     if (Ones(stuff->mask) != len)
@@ -899,19 +1098,41 @@ PanoramiXChangeGC(ClientPtr client)
         }
     }
 
+    XID *screen_values = malloc((size_t)(len ? len : 1) * sizeof(*screen_values));
+    if (!screen_values)
+        return BadAlloc;
+
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->gc = gc->info[walkScreenIdx].id;
-        if (tile)
-            *((CARD32 *) &stuff[1] + tile_offset) = tile->info[walkScreenIdx].id;
-        if (stip)
-            *((CARD32 *) &stuff[1] + stip_offset) = stip->info[walkScreenIdx].id;
-        if (clip)
-            *((CARD32 *) &stuff[1] + clip_offset) = clip->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_ChangeGC]) (client);
-        if (result != Success)
+        GCPtr pGC;
+
+        result = dixLookupGC(&pGC, gc->info[walkScreenIdx].id, client,
+                             DixSetAttrAccess);
+        if (result != Success) {
             break;
+        }
+
+        if (len) {
+            memcpy(screen_values, &stuff[1],
+                   (size_t)len * sizeof(*screen_values));
+        }
+        if (tile) {
+            screen_values[tile_offset] = tile->info[walkScreenIdx].id;
+        }
+        if (stip) {
+            screen_values[stip_offset] = stip->info[walkScreenIdx].id;
+        }
+        if (clip) {
+            screen_values[clip_offset] = clip->info[walkScreenIdx].id;
+        }
+
+        result = ChangeGCXIDs(client, pGC, stuff->mask,
+                              (CARD32 *)screen_values);
+        if (result != Success) {
+            break;
+        }
     });
 
+    free(screen_values);
     return result;
 }
 
@@ -921,9 +1142,10 @@ PanoramiXCopyGC(ClientPtr client)
     PanoramiXRes *srcGC, *dstGC;
     int result;
 
-    REQUEST(xCopyGCReq);
-
-    REQUEST_SIZE_MATCH(xCopyGCReq);
+    X_REQUEST_HEAD_STRUCT(xCopyGCReq);
+    X_REQUEST_FIELD_CARD32(srcGC);
+    X_REQUEST_FIELD_CARD32(dstGC);
+    X_REQUEST_FIELD_CARD32(mask);
 
     result = dixLookupResourceByType((void **) &srcGC, stuff->srcGC, XRT_GC,
                                      client, DixReadAccess);
@@ -936,11 +1158,32 @@ PanoramiXCopyGC(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->srcGC = srcGC->info[walkScreenIdx].id;
-        stuff->dstGC = dstGC->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_CopyGC]) (client);
-        if (result != Success)
+        GCPtr pSrcGC, pDstGC;
+
+        result = dixLookupGC(&pSrcGC, srcGC->info[walkScreenIdx].id, client,
+                             DixGetAttrAccess);
+        if (result != Success) {
             break;
+        }
+        result = dixLookupGC(&pDstGC, dstGC->info[walkScreenIdx].id, client,
+                             DixSetAttrAccess);
+        if (result != Success) {
+            break;
+        }
+        if ((pDstGC->pScreen != pSrcGC->pScreen) ||
+            (pDstGC->depth != pSrcGC->depth)) {
+            result = BadMatch;
+            break;
+        }
+        if (stuff->mask & ~((CARD32) GCAllBits)) {
+            client->errorValue = stuff->mask;
+            result = BadValue;
+            break;
+        }
+        result = CopyGC(pSrcGC, pDstGC, stuff->mask);
+        if (result != Success) {
+            break;
+        }
     });
 
     return result;
@@ -952,9 +1195,16 @@ PanoramiXSetDashes(ClientPtr client)
     PanoramiXRes *gc;
     int result;
 
-    REQUEST(xSetDashesReq);
+    X_REQUEST_HEAD_AT_LEAST(xSetDashesReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(dashOffset);
+    X_REQUEST_FIELD_CARD16(nDashes);
 
     REQUEST_FIXED_SIZE(xSetDashesReq, stuff->nDashes);
+    if (stuff->nDashes == 0) {
+        client->errorValue = 0;
+        return BadValue;
+    }
 
     result = dixLookupResourceByType((void **) &gc, stuff->gc, XRT_GC,
                                      client, DixWriteAccess);
@@ -962,10 +1212,20 @@ PanoramiXSetDashes(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->gc = gc->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_SetDashes]) (client);
-        if (result != Success)
+        GCPtr pGC;
+
+        result = dixLookupGC(&pGC, gc->info[walkScreenIdx].id, client,
+                             DixSetAttrAccess);
+        if (result != Success) {
             break;
+        }
+
+        client->errorValue = 0;
+        result = SetDashes(pGC, stuff->dashOffset, stuff->nDashes,
+                           (unsigned char *) &stuff[1]);
+        if (result != Success) {
+            break;
+        }
     });
 
     return result;
@@ -977,20 +1237,42 @@ PanoramiXSetClipRectangles(ClientPtr client)
     PanoramiXRes *gc;
     int result;
 
-    REQUEST(xSetClipRectanglesReq);
+    X_REQUEST_HEAD_AT_LEAST(xSetClipRectanglesReq);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(xOrigin);
+    X_REQUEST_FIELD_CARD16(yOrigin);
+    X_REQUEST_REST_CARD16();
 
-    REQUEST_AT_LEAST_SIZE(xSetClipRectanglesReq);
+    if ((stuff->ordering != Unsorted) && (stuff->ordering != YSorted) &&
+        (stuff->ordering != YXSorted) && (stuff->ordering != YXBanded)) {
+        client->errorValue = stuff->ordering;
+        return BadValue;
+    }
 
     result = dixLookupResourceByType((void **) &gc, stuff->gc, XRT_GC,
                                      client, DixWriteAccess);
     if (result != Success)
         return result;
 
+    size_t nr = (client->req_len << 2) - sizeof(xSetClipRectanglesReq);
+    if (nr & 4) {
+        return BadLength;
+    }
+    nr >>= 3;
+
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->gc = gc->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_SetClipRectangles]) (client);
-        if (result != Success)
+        GCPtr pGC;
+
+        result = dixLookupGC(&pGC, gc->info[walkScreenIdx].id, client,
+                             DixSetAttrAccess);
+        if (result != Success) {
             break;
+        }
+        result = SetClipRects(pGC, stuff->xOrigin, stuff->yOrigin, nr,
+                              (xRectangle *) &stuff[1], stuff->ordering);
+        if (result != Success) {
+            break;
+        }
     });
 
     return result;
@@ -1002,9 +1284,8 @@ PanoramiXFreeGC(ClientPtr client)
     PanoramiXRes *gc;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     result = dixLookupResourceByType((void **) &gc, stuff->id, XRT_GC,
                                      client, DixDestroyAccess);
@@ -1012,14 +1293,14 @@ PanoramiXFreeGC(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->id = gc->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_FreeGC]) (client);
+        GCPtr pGC;
+
+        result = dixLookupGC(&pGC, gc->info[walkScreenIdx].id, client,
+                             DixDestroyAccess);
         if (result != Success)
             break;
+        FreeResource(gc->info[walkScreenIdx].id, X11_RESTYPE_NONE);
     });
-
-    /* Since ProcFreeGC is using FreeResource, it will free
-       our resource for us on the last pass through the loop above */
 
     return result;
 }
@@ -1028,31 +1309,51 @@ int
 PanoramiXClearToBackground(ClientPtr client)
 {
     PanoramiXRes *win;
-    int result, x, y;
+    int result;
     bool isRoot;
 
-    REQUEST(xClearAreaReq);
+    X_REQUEST_HEAD_STRUCT(xClearAreaReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
 
-    REQUEST_SIZE_MATCH(xClearAreaReq);
-
-    result = dixLookupResourceByType((void **) &win, stuff->window,
-                                     XRT_WINDOW, client, DixWriteAccess);
+    result = dixLookupResourceByType((void **) &win, stuff->window, XRT_WINDOW,
+                                     client, DixWriteAccess);
     if (result != Success)
         return result;
 
-    x = stuff->x;
-    y = stuff->y;
     isRoot = win->u.win.root;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->window = win->info[walkScreenIdx].id;
-        if (isRoot) {
-            stuff->x = x - walkScreen->x;
-            stuff->y = y - walkScreen->y;
-        }
-        result = (*SavedProcVector[X_ClearArea]) (client);
-        if (result != Success)
+        WindowPtr pWin;
+        INT16 x = stuff->x;
+        INT16 y = stuff->y;
+
+        result = dixLookupWindow(&pWin, win->info[walkScreenIdx].id, client,
+                                 DixWriteAccess);
+        if (result != Success) {
             break;
+        }
+        if (pWin->drawable.class == InputOnly) {
+            client->errorValue = win->info[walkScreenIdx].id;
+            result = BadMatch;
+            break;
+        }
+        if ((stuff->exposures != xTrue) && (stuff->exposures != xFalse)) {
+            client->errorValue = stuff->exposures;
+            result = BadValue;
+            break;
+        }
+        if (isRoot) {
+            x -= walkScreen->x;
+            y -= walkScreen->y;
+        }
+        (*pWin->drawable.pScreen->ClearToBackground)
+            (pWin, x, y, stuff->width, stuff->height,
+             (Bool) stuff->exposures);
+        result = Success;
     });
 
     return result;
@@ -1077,9 +1378,16 @@ PanoramiXCopyArea(ClientPtr client)
     bool dstIsRoot = FALSE;
     bool srcShared, dstShared;
 
-    REQUEST(xCopyAreaReq);
-
-    REQUEST_SIZE_MATCH(xCopyAreaReq);
+    X_REQUEST_HEAD_STRUCT(xCopyAreaReq);
+    X_REQUEST_FIELD_CARD32(srcDrawable);
+    X_REQUEST_FIELD_CARD32(dstDrawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(srcX);
+    X_REQUEST_FIELD_CARD16(srcY);
+    X_REQUEST_FIELD_CARD16(dstX);
+    X_REQUEST_FIELD_CARD16(dstY);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
 
     result = dixLookupResourceByClass((void **) &src, stuff->srcDrawable,
                                       XRC_DRAWABLE, client, DixReadAccess);
@@ -1282,9 +1590,17 @@ PanoramiXCopyPlane(ClientPtr client)
     GCPtr pGC = NULL;
     RegionRec totalReg;
 
-    REQUEST(xCopyPlaneReq);
-
-    REQUEST_SIZE_MATCH(xCopyPlaneReq);
+    X_REQUEST_HEAD_STRUCT(xCopyPlaneReq);
+    X_REQUEST_FIELD_CARD32(srcDrawable);
+    X_REQUEST_FIELD_CARD32(dstDrawable);
+    X_REQUEST_FIELD_CARD32(gc);
+    X_REQUEST_FIELD_CARD16(srcX);
+    X_REQUEST_FIELD_CARD16(srcY);
+    X_REQUEST_FIELD_CARD16(dstX);
+    X_REQUEST_FIELD_CARD16(dstY);
+    X_REQUEST_FIELD_CARD16(width);
+    X_REQUEST_FIELD_CARD16(height);
+    X_REQUEST_FIELD_CARD32(bitPlane);
 
     int rc = dixLookupResourceByClass((void **) &src, stuff->srcDrawable,
                                       XRC_DRAWABLE, client, DixReadAccess);
@@ -1384,9 +1700,7 @@ PanoramiXPolyPoint(ClientPtr client)
     int result, npoint;
     bool isRoot;
 
-    REQUEST(xPolyPointReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyPointReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1452,9 +1766,7 @@ PanoramiXPolyLine(ClientPtr client)
     int result, npoint;
     bool isRoot;
 
-    REQUEST(xPolyLineReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyLineReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyLineReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1519,9 +1831,7 @@ PanoramiXPolySegment(ClientPtr client)
     PanoramiXRes *gc, *draw;
     bool isRoot;
 
-    REQUEST(xPolySegmentReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolySegmentReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolySegmentReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1589,9 +1899,7 @@ PanoramiXPolyRectangle(ClientPtr client)
     PanoramiXRes *gc, *draw;
     bool isRoot;
 
-    REQUEST(xPolyRectangleReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyRectangleReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyRectangleReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1658,9 +1966,7 @@ PanoramiXPolyArc(ClientPtr client)
     PanoramiXRes *gc, *draw;
     bool isRoot;
 
-    REQUEST(xPolyArcReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyArcReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyArcReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1725,9 +2031,7 @@ PanoramiXFillPoly(ClientPtr client)
     PanoramiXRes *gc, *draw;
     bool isRoot;
 
-    REQUEST(xFillPolyReq);
-
-    REQUEST_AT_LEAST_SIZE(xFillPolyReq);
+    X_REQUEST_HEAD_AT_LEAST(xFillPolyReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1792,9 +2096,8 @@ PanoramiXPolyFillRectangle(ClientPtr client)
     int result, things, i;
     PanoramiXRes *gc, *draw;
     bool isRoot;
-    REQUEST(xPolyFillRectangleReq);
 
-    REQUEST_AT_LEAST_SIZE(xPolyFillRectangleReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyFillRectangleReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1861,9 +2164,7 @@ PanoramiXPolyFillArc(ClientPtr client)
     bool isRoot;
     int result, narcs, i;
 
-    REQUEST(xPolyFillArcReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyFillArcReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyFillArcReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1929,9 +2230,7 @@ PanoramiXPutImage(ClientPtr client)
     bool isRoot;
     int result, orig_x, orig_y;
 
-    REQUEST(xPutImageReq);
-
-    REQUEST_AT_LEAST_SIZE(xPutImageReq);
+    X_REQUEST_HEAD_AT_LEAST(xPutImageReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -1977,9 +2276,7 @@ PanoramiXGetImage(ClientPtr client)
     Mask plane = 0, planemask;
     int linesDone, nlines, linesPerBuf;
 
-    REQUEST(xGetImageReq);
-
-    REQUEST_SIZE_MATCH(xGetImageReq);
+    X_REQUEST_HEAD_STRUCT(xGetImageReq);
 
     if ((stuff->format != XYPixmap) && (stuff->format != ZPixmap)) {
         client->errorValue = stuff->format;
@@ -2066,7 +2363,6 @@ PanoramiXGetImage(ClientPtr client)
             linesPerBuf = h;
     }
 
-
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 
     /* can become quite big, so make enough room so we don't need to relloc */
@@ -2116,10 +2412,7 @@ PanoramiXGetImage(ClientPtr client)
         .depth = pDraw->depth,
     };
 
-    if (client->swapped) {
-        swaps(&reply.sequenceNumber);
-        swapl(&reply.visual);
-    }
+    X_REPLY_FIELD_CARD32(visual);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -2136,9 +2429,7 @@ PanoramiXPolyText8(ClientPtr client)
     int result;
     int orig_x, orig_y;
 
-    REQUEST(xPolyTextReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyTextReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyTextReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -2181,9 +2472,7 @@ PanoramiXPolyText16(ClientPtr client)
     int result;
     int orig_x, orig_y;
 
-    REQUEST(xPolyTextReq);
-
-    REQUEST_AT_LEAST_SIZE(xPolyTextReq);
+    X_REQUEST_HEAD_AT_LEAST(xPolyTextReq);
 
     result = dixLookupResourceByClass((void **) &draw, stuff->drawable,
                                       XRC_DRAWABLE, client, DixWriteAccess);
@@ -2226,7 +2515,7 @@ PanoramiXImageText8(ClientPtr client)
     bool isRoot;
     int orig_x, orig_y;
 
-    REQUEST(xImageTextReq);
+    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
 
     REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars);
 
@@ -2271,7 +2560,7 @@ PanoramiXImageText16(ClientPtr client)
     bool isRoot;
     int orig_x, orig_y;
 
-    REQUEST(xImageTextReq);
+    X_REQUEST_HEAD_NO_CHECK(xImageTextReq);
 
     REQUEST_FIXED_SIZE(xImageTextReq, stuff->nChars << 1);
 
@@ -2314,9 +2603,7 @@ PanoramiXCreateColormap(ClientPtr client)
     PanoramiXRes *win, *newCmap;
     int result, orig_visual;
 
-    REQUEST(xCreateColormapReq);
-
-    REQUEST_SIZE_MATCH(xCreateColormapReq);
+    X_REQUEST_HEAD_STRUCT(xCreateColormapReq);
 
     result = dixLookupResourceByType((void **) &win, stuff->window,
                                      XRT_WINDOW, client, DixReadAccess);
@@ -2354,9 +2641,7 @@ PanoramiXFreeColormap(ClientPtr client)
     PanoramiXRes *cmap;
     int result;
 
-    REQUEST(xResourceReq);
-
-    REQUEST_SIZE_MATCH(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
 
     client->errorValue = stuff->id;
 
@@ -2384,9 +2669,7 @@ PanoramiXCopyColormapAndFree(ClientPtr client)
     PanoramiXRes *cmap, *newCmap;
     int result;
 
-    REQUEST(xCopyColormapAndFreeReq);
-
-    REQUEST_SIZE_MATCH(xCopyColormapAndFreeReq);
+    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
 
     client->errorValue = stuff->srcCmap;
 
@@ -2421,11 +2704,9 @@ PanoramiXCopyColormapAndFree(ClientPtr client)
 int
 PanoramiXInstallColormap(ClientPtr client)
 {
-    REQUEST(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
     int result;
     PanoramiXRes *cmap;
-
-    REQUEST_SIZE_MATCH(xResourceReq);
 
     client->errorValue = stuff->id;
 
@@ -2447,11 +2728,9 @@ PanoramiXInstallColormap(ClientPtr client)
 int
 PanoramiXUninstallColormap(ClientPtr client)
 {
-    REQUEST(xResourceReq);
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
     int result;
     PanoramiXRes *cmap;
-
-    REQUEST_SIZE_MATCH(xResourceReq);
 
     client->errorValue = stuff->id;
 
@@ -2476,8 +2755,7 @@ PanoramiXAllocColor(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xAllocColorReq);
-    REQUEST_SIZE_MATCH(xAllocColorReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorReq);
 
     if (client->swapped) {
         swapl(&stuff->cmap);
@@ -2518,12 +2796,10 @@ PanoramiXAllocColor(ClientPtr client)
                 .pixel = pixel,
             };
 
-            if (client->swapped) {
-                swaps(&reply.red);
-                swaps(&reply.green);
-                swaps(&reply.blue);
-                swapl(&reply.pixel);
-            }
+            X_REPLY_FIELD_CARD16(red);
+            X_REPLY_FIELD_CARD16(green);
+            X_REPLY_FIELD_CARD16(blue);
+            X_REPLY_FIELD_CARD32(pixel);
 
             /* iterating backwards, first screen comes last, so we can return here */
             return X_SEND_REPLY_SIMPLE(client, reply);
@@ -2541,7 +2817,7 @@ PanoramiXAllocNamedColor(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xAllocNamedColorReq);
+    X_REQUEST_HEAD_NO_CHECK(xAllocNamedColorReq);
 
     REQUEST_FIXED_SIZE(xAllocNamedColorReq, stuff->nbytes);
 
@@ -2568,9 +2844,7 @@ PanoramiXAllocColorCells(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xAllocColorCellsReq);
-
-    REQUEST_SIZE_MATCH(xAllocColorCellsReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorCellsReq);
 
     client->errorValue = stuff->cmap;
 
@@ -2595,9 +2869,7 @@ PanoramiXAllocColorPlanes(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xAllocColorPlanesReq);
-
-    REQUEST_SIZE_MATCH(xAllocColorPlanesReq);
+    X_REQUEST_HEAD_STRUCT(xAllocColorPlanesReq);
 
     client->errorValue = stuff->cmap;
 
@@ -2622,9 +2894,7 @@ PanoramiXFreeColors(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xFreeColorsReq);
-
-    REQUEST_AT_LEAST_SIZE(xFreeColorsReq);
+    X_REQUEST_HEAD_AT_LEAST(xFreeColorsReq);
 
     client->errorValue = stuff->cmap;
 
@@ -2647,9 +2917,7 @@ PanoramiXStoreColors(ClientPtr client)
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xStoreColorsReq);
-
-    REQUEST_AT_LEAST_SIZE(xStoreColorsReq);
+    X_REQUEST_HEAD_AT_LEAST(xStoreColorsReq);
 
     client->errorValue = stuff->cmap;
 
@@ -2668,13 +2936,14 @@ PanoramiXStoreColors(ClientPtr client)
     return result;
 }
 
+
 int
 PanoramiXStoreNamedColor(ClientPtr client)
 {
     int result;
     PanoramiXRes *cmap;
 
-    REQUEST(xStoreNamedColorReq);
+    X_REQUEST_HEAD_NO_CHECK(xStoreNamedColorReq);
 
     REQUEST_FIXED_SIZE(xStoreNamedColorReq, stuff->nbytes);
 
@@ -2694,3 +2963,4 @@ PanoramiXStoreNamedColor(ClientPtr client)
 
     return result;
 }
+

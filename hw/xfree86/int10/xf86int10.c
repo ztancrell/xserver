@@ -11,6 +11,8 @@
 #include "xf86x86emu.h"
 #include "Pci.h"
 
+#define I_S_DEFAULT_INT_VECT    0xFF065
+
 xf86Int10InfoPtr Int10Current = NULL;
 
 static int int1A_handler(xf86Int10InfoPtr pInt);

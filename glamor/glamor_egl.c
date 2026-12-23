@@ -64,7 +64,6 @@
 #include "glamor_egl.h"
 #include "glamor_egl_ext.h"
 #include "glamor_egl_priv.h"
-#include "glamor_glx_provider.h"
 
 #ifdef DRI3
 #include "dri3.h"
@@ -2219,9 +2218,9 @@ glamor_egl_set_glvnd_vendor(ScreenPtr screen)
     renderer = (const char*)glGetString(GL_RENDERER);
 
     if (!glamor_egl->glvnd_vendor) {
-        if (renderer && strstr(renderer, "NVIDIA")) {
+        if (renderer && (strstr(renderer, "NVIDIA") && strstr(renderer, "zink Vulkan") == NULL ) ) {
             glamor_set_glvnd_vendor(screen, "nvidia");
-        } else if (vendor && strstr(vendor, "NVIDIA")) {
+        } else if (vendor && (strstr(vendor, "NVIDIA") && strstr(renderer, "Mesa") == NULL )) {
             glamor_set_glvnd_vendor(screen, "nvidia");
         } else {
             glamor_set_glvnd_vendor(screen, "mesa");
@@ -2242,9 +2241,6 @@ glamor_egl_screen_init(ScreenPtr screen, struct glamor_context *glamor_ctx)
         glamor_egl_get_screen_private(screen);
 #ifdef DRI3
     glamor_screen_private *glamor_priv = glamor_get_screen_private(screen);
-#endif
-#ifdef GLXEXT
-    static Bool vendor_initialized = FALSE;
 #endif
 
     dixScreenHookClose(screen, glamor_egl_close_screen);
@@ -2294,12 +2290,9 @@ glamor_egl_screen_init(ScreenPtr screen, struct glamor_context *glamor_ctx)
         }
     }
 #endif
-#ifdef GLXEXT
-    if (!vendor_initialized) {
-        GlxPushProvider(&glamor_provider);
-        vendor_initialized = TRUE;
-    }
-#endif
+
+    glamor_ddxcomp_egl_screen_init(screen,glamor_ctx);
+
 }
 
 static Bool
@@ -2468,11 +2461,11 @@ glamor_egl_device_get_name(EGLDeviceEXT device)
     if (epoxy_extension_in_string(dev_ext, "EGL_EXT_device_query_name")) {
         const char *egl_renderer = eglQueryDeviceStringEXT(device, EGL_RENDERER_EXT);
         if (egl_renderer) {
-            return strstr(egl_renderer, "NVIDIA") ? "nvidia" : "mesa";
+            return (strstr(egl_renderer, "NVIDIA") && strstr(egl_renderer,"zink Vulkan") == NULL) ? "nvidia" : "mesa";
         }
         const char *egl_vendor = eglQueryDeviceStringEXT(device, EGL_VENDOR);
         if (egl_vendor) {
-            return strstr(egl_vendor, "NVIDIA") ? "nvidia" : "mesa";
+            return (strstr(egl_vendor, "NVIDIA") && strstr(egl_vendor, "Mesa") == NULL ) ? "nvidia" : "mesa";
         }
     }
 #endif
@@ -3133,9 +3126,9 @@ glamor_egl_check_renderer(glamor_egl_priv_t* glamor_egl, int platform,
     renderer = (const char*)glGetString(GL_RENDERER);
     vendor = (const char*)glGetString(GL_VENDOR);
 
-    if (renderer && strstr(renderer, "NVIDIA")) {
+    if (renderer && (strstr(renderer, "NVIDIA") && strstr(renderer,"zink Vulkan") == NULL) ) {
         is_nvidia = TRUE;
-    } else if (vendor && strstr(vendor, "NVIDIA")) {
+    } else if (vendor && ( strstr(vendor, "NVIDIA") && strstr(vendor, "Mesa") == NULL)) {
         is_nvidia = TRUE;
     } else {
         is_nvidia = FALSE;

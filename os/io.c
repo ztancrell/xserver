@@ -93,6 +93,7 @@ SOFTWARE.
 #include "os/ossock.h"
 
 #include "os.h"
+#include "os/xrealloc_priv.h"
 #include "opaque.h"
 #include "dixstruct.h"
 
@@ -335,14 +336,13 @@ ReadRequestFromClient(ClientPtr client)
                 memmove(oci->buffer, oci->bufptr, gotnow);
             if (needed > oci->size) {
                 /* make buffer bigger to accommodate request */
-                char *ibuf;
+                xrealloc_result resize =
+                    xrealloczero(oci->buffer, oci->size, needed);
 
-                ibuf = (char *) realloc(oci->buffer, needed);
-                if (!ibuf) {
+                if (!resize.success)
                     return -1;
-                }
                 oci->size = needed;
-                oci->buffer = ibuf;
+                oci->buffer = resize.ptr;
             }
             oci->bufptr = oci->buffer;
             oci->bufcnt = gotnow;
@@ -373,13 +373,13 @@ ReadRequestFromClient(ClientPtr client)
         /* free up some space after huge requests */
         if ((oci->size > BUFWATERMARK) &&
             (oci->bufcnt < BUFSIZE) && (needed < BUFSIZE)) {
-            char *ibuf;
+            xrealloc_result resize =
+                xrealloczero(oci->buffer, oci->size, BUFSIZE);
 
-            ibuf = (char *) realloc(oci->buffer, BUFSIZE);
-            if (ibuf) {
+            if (resize.success) {
                 oci->size = BUFSIZE;
-                oci->buffer = ibuf;
-                oci->bufptr = ibuf + oci->bufcnt - gotnow;
+                oci->buffer = resize.ptr;
+                oci->bufptr = (char *) resize.ptr + oci->bufcnt - gotnow;
             }
         }
         if (need_header && gotnow >= needed) {
@@ -491,10 +491,37 @@ WriteFdToClient(ClientPtr client, int fd, Bool do_close)
 {
 #if XTRANS_SEND_FDS
     OsCommPtr oc = (OsCommPtr) client->osPrivate;
+    int ret = _XSERVTransSendFd(oc->trans_conn, fd, do_close);
 
-    return _XSERVTransSendFd(oc->trans_conn, fd, do_close);
+    /*
+     * Drop the client if queueing failed for any reason other than these two,
+     * which leave earlier replies and their descriptors intact, so only this
+     * request fails: EINVAL is the explicit unsupported-transport result, and
+     * EMSGSIZE means the client already has the maximum number queued.
+     */
+    if (ret < 0 && errno != EINVAL && errno != EMSGSIZE) {
+        dixMarkClientException(client);
+    }
+
+    return ret;
 #else
     return -1;
+#endif
+}
+
+/*
+ * A reply that carries several fds must check this before it queues the first
+ * one: fds left behind by a failed request would go out with a later reply.
+ */
+Bool
+CanWriteFdsToClient(ClientPtr client, int num)
+{
+#if XTRANS_SEND_FDS
+    OsCommPtr oc = (OsCommPtr) client->osPrivate;
+
+    return _XSERVTransCanSendFds(oc->trans_conn, num);
+#else
+    return FALSE;
 #endif
 }
 
@@ -524,14 +551,14 @@ InsertFakeRequest(ClientPtr client, char *data, int count)
     oci->lenLastReq = 0;
     gotnow = oci->bufcnt + oci->buffer - oci->bufptr;
     if ((gotnow + count) > oci->size) {
-        char *ibuf;
+        xrealloc_result resize =
+            xrealloczero(oci->buffer, oci->size, gotnow + count);
 
-        ibuf = (char *) realloc(oci->buffer, gotnow + count);
-        if (!ibuf)
+        if (!resize.success)
             return FALSE;
         oci->size = gotnow + count;
-        oci->buffer = ibuf;
-        oci->bufptr = ibuf + oci->bufcnt - gotnow;
+        oci->buffer = resize.ptr;
+        oci->bufptr = (char *) resize.ptr + oci->bufcnt - gotnow;
     }
     moveup = count - (oci->bufptr - oci->buffer);
     if (moveup > 0) {
@@ -742,15 +769,15 @@ OutputBufferMakeRoomAndFlush(ClientPtr who, OsCommPtr oc, const void* extra_buf,
     /* try to resize the buffer */
     const int newsize = oco->count + (((needed / BUFSIZE)+1)*BUFSIZE);
 
-    void *newbuf = realloc(oco->buf, newsize);
-    if (!newbuf) {
+    xrealloc_result resize = xrealloczero(oco->buf, oco->size, newsize);
+    if (!resize.success) {
         AbortClient(who);
         dixMarkClientException(who);
         oco->count = 0;
         return -1;
     }
 
-    oco->buf = newbuf;
+    oco->buf = resize.ptr;
     oco->size = newsize;
 
     return memcpy_and_flush(who, oc, extra_buf, extra_size, padsize);

@@ -42,6 +42,7 @@
  */
 
 #include <dix-config.h>
+#include "os/xrealloc_priv.h"
 
 #include <stdbool.h>
 
@@ -99,9 +100,12 @@ compInstallColormap(ColormapPtr pColormap)
     ScreenPtr pScreen = pColormap->pScreen;
     CompScreenPtr cs = GetCompScreen(pScreen);
 
-    for (int a = 0; a < cs->numAlternateVisuals; a++)
-        if (pVisual->vid == cs->alternateVisuals[a])
+    for (int a = 0; a < cs->numAlternateVisuals; a++) {
+        if (pVisual->vid == cs->alternateVisuals[a]) {
             return;
+        }
+    }
+
     pScreen->InstallColormap = cs->InstallColormap;
     (*pScreen->InstallColormap) (pColormap);
     cs->InstallColormap = pScreen->InstallColormap;
@@ -132,8 +136,9 @@ compChangeWindowAttributes(WindowPtr pWin, unsigned long mask)
     ret = pScreen->ChangeWindowAttributes(pWin, mask);
 
     if (ret && (mask & CWBackingStore) &&
-        pScreen->backingStoreSupport != NotUseful)
+        pScreen->backingStoreSupport != NotUseful) {
         compCheckBackingStore(pWin);
+    }
 
     pScreen->ChangeWindowAttributes = compChangeWindowAttributes;
 
@@ -149,8 +154,9 @@ compSourceValidate(DrawablePtr pDrawable,
     CompScreenPtr cs = GetCompScreen(pScreen);
 
     pScreen->SourceValidate = cs->SourceValidate;
-    if (pDrawable->type == DRAWABLE_WINDOW && subWindowMode == IncludeInferiors)
+    if (pDrawable->type == DRAWABLE_WINDOW && subWindowMode == IncludeInferiors) {
         compPaintChildrenToWindow((WindowPtr) pDrawable);
+    }
     (*pScreen->SourceValidate) (pDrawable, x, y, width, height,
                                 subWindowMode);
     cs->SourceValidate = pScreen->SourceValidate;
@@ -171,8 +177,9 @@ compFindVisuallessDepth(ScreenPtr pScreen, int d)
             /*
              * Make sure it doesn't have visuals already
              */
-            if (depth->numVids)
+            if (depth->numVids) {
                 return 0;
+            }
             /*
              * looks fine
              */
@@ -193,10 +200,12 @@ static bool compRegisterAlternateVisuals(CompScreenPtr cs, VisualID * vids, int 
 {
     VisualID *p;
 
-    p = reallocarray(cs->alternateVisuals,
-                     cs->numAlternateVisuals + nVisuals, sizeof(VisualID));
-    if (p == NULL)
+    xrealloc_result result =
+        xreallocarrayzero(cs->alternateVisuals, cs->numAlternateVisuals,
+                          cs->numAlternateVisuals + nVisuals, sizeof(VisualID));
+    if (!result.success)
         return FALSE;
+    p = result.ptr;
 
     memcpy(&p[cs->numAlternateVisuals], vids, sizeof(VisualID) * nVisuals);
 
@@ -240,17 +249,20 @@ static bool compAddAlternateVisual(ScreenPtr pScreen, CompScreenPtr cs,
      * are only provided if their depth is less than the root window depth.
      * There's no deep reason for this.
      */
-    if (alt->depth >= pScreen->rootDepth && alt->depth != 32)
+    if (alt->depth >= pScreen->rootDepth && alt->depth != 32) {
         return FALSE;
+    }
 
     depth = compFindVisuallessDepth(pScreen, alt->depth);
-    if (!depth)
+    if (!depth) {
         /* alt->depth doesn't exist or already has alternate visuals. */
         return TRUE;
+    }
 
     pPictFormat = PictureMatchFormat(pScreen, alt->depth, alt->format);
-    if (!pPictFormat)
+    if (!pPictFormat) {
         return FALSE;
+    }
 
     if (ResizeVisualArray(pScreen, 1, depth) == FALSE) {
         return FALSE;
@@ -300,26 +312,33 @@ static bool compAddAlternateVisuals(ScreenPtr pScreen, CompScreenPtr cs)
 {
     bool ret = FALSE;
 
-    for (int alt = 0; alt < ARRAY_SIZE(altVisuals); alt++)
+    for (int alt = 0; alt < ARRAY_SIZE(altVisuals); alt++) {
         ret |= compAddAlternateVisual(pScreen, cs, altVisuals + alt);
+    }
 
     return ret;
 }
 
 bool compScreenInit(ScreenPtr pScreen)
 {
-    if (!dixRegisterPrivateKey(&CompScreenPrivateKeyRec, PRIVATE_SCREEN, 0))
+    if (!dixRegisterPrivateKey(&CompScreenPrivateKeyRec, PRIVATE_SCREEN, 0)) {
         return FALSE;
-    if (!dixRegisterPrivateKey(&CompWindowPrivateKeyRec, PRIVATE_WINDOW, 0))
+    }
+    if (!dixRegisterPrivateKey(&CompWindowPrivateKeyRec, PRIVATE_WINDOW, 0)) {
         return FALSE;
-    if (!dixRegisterPrivateKey(&CompSubwindowsPrivateKeyRec, PRIVATE_WINDOW, 0))
+    }
+    if (!dixRegisterPrivateKey(&CompSubwindowsPrivateKeyRec, PRIVATE_WINDOW, 0)) {
         return FALSE;
+    }
 
-    if (GetCompScreen(pScreen))
+    if (GetCompScreen(pScreen)) {
         return TRUE;
+    }
+
     CompScreenPtr cs = calloc(1, sizeof(CompScreenRec));
-    if (!cs)
+    if (!cs) {
         return FALSE;
+    }
 
     cs->overlayWid = dixAllocServerXID();
     cs->pOverlayWin = NULL;
@@ -337,8 +356,9 @@ bool compScreenInit(ScreenPtr pScreen)
         return FALSE;
     }
 
-    if (!disableBackingStore)
+    if (!disableBackingStore) {
         pScreen->backingStoreSupport = WhenMapped;
+    }
 
     dixScreenHookClose(pScreen, compCloseScreen);
     dixScreenHookWindowDestroy(pScreen, compWindowDestroy);

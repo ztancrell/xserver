@@ -36,6 +36,7 @@ SetFontPath = 51
 GetFontPath = 52
 CreateGC = 55
 ChangeGC = 56
+CopyGC = 57
 PolyText8 = 74
 ImageText8 = 76
 QueryExtension = 98
@@ -86,6 +87,35 @@ class CreateWindowRequest:
             self.visual,
             self.value_mask,
             self.override_redirect,
+        )
+
+
+@dataclass
+class ChangeWindowAttributesRequest:
+    """X11 ChangeWindowAttributes request."""
+
+    window: int
+    values: dict = field(default_factory=dict)
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        mask_bits = sorted(self.values.keys())
+        value_mask = 0
+        value_data = b""
+        for bit in mask_bits:
+            value_mask |= bit
+            value_data += struct.pack(f"{byte_order}I", self.values[bit])
+
+        req_len = (12 + len(value_data)) // 4
+        return (
+            struct.pack(
+                f"{byte_order}BBHII",
+                ChangeWindowAttributes,
+                0,
+                req_len,
+                self.window,
+                value_mask,
+            )
+            + value_data
         )
 
 
@@ -492,6 +522,87 @@ class DestroyWindowRequest:
             self.window,
         )
 
+@dataclass
+class UnmapWindowRequest:
+    """X11 UnmapWindow request (opcode 10)."""
+
+    window: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I",
+            10,
+            0,
+            2,
+            self.window,
+        )
+
+
+
+@dataclass
+class ChangeSaveSetRequest:
+    """X11 ChangeSaveSet request (opcode 6)."""
+
+    window: int
+    mode: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I",
+            6,
+            self.mode,
+            2,
+            self.window,
+        )
+
+
+@dataclass
+class GetGeometryRequest:
+    """X11 GetGeometry request (opcode 14)."""
+
+    drawable: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHI",
+            14,
+            0,
+            2,
+            self.drawable,
+        )
+
+
+@dataclass
+class ConfigureWindowRequest:
+    """X11 ConfigureWindow request (opcode 12)."""
+
+    window: int
+    values: dict = field(default_factory=dict)
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        mask_bits = sorted(self.values.keys())
+        value_mask = 0
+        value_data = b""
+        for bit in mask_bits:
+            value_mask |= bit
+            value_data += struct.pack(
+                f"{byte_order}I", self.values[bit] & 0xFFFFFFFF
+            )
+
+        req_len = (12 + len(value_data)) // 4
+        return (
+            struct.pack(
+                f"{byte_order}BBHIHH",
+                12,
+                0,
+                req_len,
+                self.window,
+                value_mask,
+                0,
+            )
+            + value_data
+        )
+
 
 @dataclass
 class MapWindowRequest:
@@ -515,6 +626,20 @@ class MapWindowRequest:
             self.window,
         )
 
+@dataclass
+class DestroySubwindowsRequest:
+    """X11 DestroySubwindows request (opcode 5)."""
+
+    window: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I",
+            5,
+            0,
+            2,
+            self.window,
+        )
 
 @dataclass
 class WarpPointerRequest:
@@ -572,4 +697,272 @@ class ForceScreenSaver:
             ForceScreenSaverOpcode,
             self.mode,
             1,  # length = 1 word
+        )
+
+
+@dataclass
+class ClearAreaRequest:
+    """X11 ClearArea request (opcode 61)."""
+
+    window: int
+    x: int
+    y: int
+    width: int
+    height: int
+    exposures: bool = False
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIhhHH",
+            61,
+            int(self.exposures),
+            4,
+            self.window,
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+        )
+
+
+
+@dataclass
+class ChangeGCRequest:
+    """X11 ChangeGC request (opcode 56)."""
+
+    gc: int
+    values: dict = field(default_factory=dict)
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        mask_bits = sorted(self.values.keys())
+        value_mask = 0
+        value_data = b""
+        for bit in mask_bits:
+            value_mask |= bit
+            value_data += struct.pack(f"{byte_order}I", self.values[bit])
+        req_len = (12 + len(value_data)) // 4
+        return struct.pack(
+            f"{byte_order}BBHII", ChangeGC, 0, req_len, self.gc, value_mask
+        ) + value_data
+
+
+@dataclass
+class CopyGCRequest:
+    """X11 CopyGC request (opcode 57)."""
+
+    src_gc: int
+    dst_gc: int
+    mask: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIII",
+            CopyGC,
+            0,
+            4,
+            self.src_gc,
+            self.dst_gc,
+            self.mask,
+        )
+
+
+@dataclass
+class FreeGCRequest:
+    """X11 FreeGC request (opcode 60)."""
+
+    gc: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(f"{byte_order}BBHI", 60, 0, 2, self.gc)
+
+
+@dataclass
+class SetDashesRequest:
+    """X11 SetDashes request (opcode 58)."""
+
+    gc: int
+    dash_offset: int
+    dashes: bytes
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        padded = self.dashes + b"\0" * ((-len(self.dashes)) & 3)
+        req_len = (12 + len(padded)) // 4
+        return struct.pack(
+            f"{byte_order}BBHIHH",
+            58,
+            0,
+            req_len,
+            self.gc,
+            self.dash_offset,
+            len(self.dashes),
+        ) + padded
+
+
+@dataclass
+class SetClipRectanglesRequest:
+    """X11 SetClipRectangles request (opcode 59)."""
+
+    gc: int
+    x_origin: int
+    y_origin: int
+    ordering: int
+    rectangles: list = field(default_factory=list)
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        rect_data = b"".join(
+            struct.pack(f"{byte_order}hhHH", x, y, width, height)
+            for x, y, width, height in self.rectangles
+        )
+        req_len = (12 + len(rect_data)) // 4
+        return struct.pack(
+            f"{byte_order}BBHIhh",
+            59,
+            self.ordering,
+            req_len,
+            self.gc,
+            self.x_origin,
+            self.y_origin,
+        ) + rect_data
+
+
+@dataclass
+class CopyAreaRequest:
+    """X11 CopyArea request (opcode 62)."""
+
+    src_drawable: int
+    dst_drawable: int
+    gc: int
+    src_x: int
+    src_y: int
+    dst_x: int
+    dst_y: int
+    width: int
+    height: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIIIhhhhHH",
+            62, 0, 7,
+            self.src_drawable, self.dst_drawable, self.gc,
+            self.src_x, self.src_y, self.dst_x, self.dst_y,
+            self.width, self.height,
+        )
+
+
+@dataclass
+class CopyPlaneRequest:
+    """X11 CopyPlane request (opcode 63)."""
+
+    src_drawable: int
+    dst_drawable: int
+    gc: int
+    src_x: int
+    src_y: int
+    dst_x: int
+    dst_y: int
+    width: int
+    height: int
+    bit_plane: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIIIhhhhHHI",
+            63, 0, 8,
+            self.src_drawable, self.dst_drawable, self.gc,
+            self.src_x, self.src_y, self.dst_x, self.dst_y,
+            self.width, self.height, self.bit_plane,
+        )
+
+
+@dataclass
+class PolyFillRectangleRequest:
+    """X11 PolyFillRectangle request (opcode 70)."""
+
+    drawable: int
+    gc: int
+    rectangles: list[tuple[int, int, int, int]]
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        payload = b"".join(
+            struct.pack(f"{byte_order}hhHH", x, y, width, height)
+            for x, y, width, height in self.rectangles
+        )
+        req_len = (12 + len(payload)) // 4
+        return struct.pack(
+            f"{byte_order}BBHII", 70, 0, req_len, self.drawable, self.gc
+        ) + payload
+
+
+@dataclass
+class GetImageRequest:
+    """X11 GetImage request (opcode 73)."""
+
+    drawable: int
+    x: int
+    y: int
+    width: int = 1
+    height: int = 1
+    plane_mask: int = 0xFFFFFFFF
+    format: int = 2
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIhhHHI",
+            73, self.format, 5, self.drawable,
+            self.x, self.y, self.width, self.height, self.plane_mask,
+        )
+
+
+@dataclass
+class FreePixmapRequest:
+    """X11 FreePixmap request (opcode 54)."""
+
+    pixmap: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHI",
+            54,
+            0,
+            2,
+            self.pixmap,
+        )
+
+
+@dataclass
+class CirculateWindowRequest:
+    """X11 CirculateWindow request (opcode 13)."""
+
+    window: int
+    direction: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHI",
+            13,
+            self.direction,
+            2,
+            self.window,
+        )
+
+
+@dataclass
+class TranslateCoordsRequest:
+    """X11 TranslateCoords request (opcode 40)."""
+
+    src_window: int
+    dst_window: int
+    src_x: int
+    src_y: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHIIhh",
+            40,
+            0,
+            4,
+            self.src_window,
+            self.dst_window,
+            self.src_x,
+            self.src_y,
         )

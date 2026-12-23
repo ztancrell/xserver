@@ -30,22 +30,5 @@ extern void SwapColorItem(xColorItem * /* pItem */ );
 
 extern void SwapConnClientPrefix(xConnClientPrefix * /* pCCP */ );
 
-int SProcAllocColorCells(ClientPtr client);
-int SProcChangeGC(ClientPtr client);
-int SProcChangeHosts(ClientPtr client);
-int SProcChangeKeyboardControl(ClientPtr client);
-int SProcChangeWindowAttributes(ClientPtr client);
-int SProcConfigureWindow(ClientPtr client);
-int SProcCopyColormapAndFree(ClientPtr client);
-int SProcCreateCursor(ClientPtr client);
-int SProcFillPoly(ClientPtr client);
-int SProcListFonts(ClientPtr client);
-int SProcListFontsWithInfo(ClientPtr client);
-int SProcPutImage(ClientPtr client);
-int SProcQueryBestSize(ClientPtr client);
-int SProcReparentWindow(ClientPtr client);
-int SProcSetClipRectangles(ClientPtr client);
-int SProcSetFontPath(ClientPtr client);
-int SProcTranslateCoords(ClientPtr client);
 
 #endif                          /* SWAPREQ_H */

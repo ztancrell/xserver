@@ -16,10 +16,12 @@ main(int argc, char **argv)
     run_test(dri3_test);
     run_test(fixes_test);
     run_test(input_test);
+    run_test(listener_test);
     run_test(misc_test);
     run_test(signal_logging_test);
     run_test(touch_test);
     run_test(xfree86_test);
+    run_test(xtrans_fd_test);
     run_test(xkb_test);
     run_test(xtest_test);
     run_test(ddc_tests);
@@ -28,6 +30,10 @@ main(int argc, char **argv)
 #endif
 
 #ifdef LDWRAP_TESTS
+    run_test(writefd_error_test);
+#ifdef XDMCP_TESTS
+    run_test(xdmcp_test);
+#endif
     run_test(protocol_xchangedevicecontrol_test);
 
     run_test(protocol_xiqueryversion_test);
@@ -37,6 +43,7 @@ main(int argc, char **argv)
     run_test(protocol_xisetclientpointer_test);
     run_test(protocol_xigetclientpointer_test);
     run_test(protocol_xipassivegrabdevice_test);
+    run_test(protocol_xipassivegrabdevice_key_modes_test);
     run_test(protocol_xiquerypointer_test);
     run_test(protocol_xiwarppointer_test);
     run_test(protocol_eventconvert_test);

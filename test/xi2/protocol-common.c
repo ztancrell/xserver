@@ -195,6 +195,8 @@ init_devices(void)
 ClientRec
 init_client(int len, void *data)
 {
+    /* All test clients share CLIENT_INDEX and therefore one resource table. */
+    static Bool resources_initialized;
     ClientRec client = { 0 };
 
     /* we store the privates now and reassign it after the memset. this way
@@ -207,6 +209,11 @@ init_client(int len, void *data)
     client.req_len = len;
 
     client.requestBuffer = data;
+    if (!resources_initialized) {
+        if (!InitClientResources(&client))
+            FatalError("init_client: InitClientResources failed\n");
+        resources_initialized = TRUE;
+    }
     dixAllocatePrivates(&client.devPrivates, PRIVATE_CLIENT);
     return client;
 }
@@ -309,6 +316,16 @@ WRAP_FUNCTION(GrabButton, int,
               GrabMask *mask)
 {
     IMPLEMENT_WRAP_FUNCTION_WITH_RETURN(GrabButton, client, dev, modifier_device,
+                                        button, param, grabtype, mask);
+}
+
+WRAP_FUNCTION(GrabKey, int,
+              ClientPtr client, DeviceIntPtr dev,
+              DeviceIntPtr modifier_device, int button,
+              GrabParameters *param, enum InputLevel grabtype,
+              GrabMask *mask)
+{
+    IMPLEMENT_WRAP_FUNCTION_WITH_RETURN(GrabKey, client, dev, modifier_device,
                                         button, param, grabtype, mask);
 }
 

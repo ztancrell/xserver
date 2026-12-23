@@ -46,7 +46,6 @@ THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include "inputstr.h"
 #include "extnsionst.h"
-#include "xkb-procs.h"
 #include "protocol-versions.h"
 
 
@@ -169,8 +168,7 @@ _XkbCheckRequestBounds(ClientPtr client, void *stuff, void *from, void *to) {
            cto <= cstuff + ((size_t)client->req_len << 2);
 }
 
-int
-ProcXkbUseExtension(ClientPtr client)
+static int ProcXkbUseExtension(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbUseExtensionReq);
     X_REQUEST_FIELD_CARD16(wantedMajor);
@@ -211,8 +209,7 @@ ProcXkbUseExtension(ClientPtr client)
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
-int
-ProcXkbSelectEvents(ClientPtr client)
+static int ProcXkbSelectEvents(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSelectEventsReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -554,8 +551,7 @@ _XkbBell(ClientPtr client, DeviceIntPtr dev, WindowPtr pWin,
     return Success;
 }
 
-int
-ProcXkbBell(ClientPtr client)
+static int ProcXkbBell(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbBellReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -646,8 +642,7 @@ ProcXkbBell(ClientPtr client)
     return rc;
 }
 
-int
-ProcXkbGetState(ClientPtr client)
+static int ProcXkbGetState(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetStateReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -681,8 +676,7 @@ ProcXkbGetState(ClientPtr client)
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
-int
-ProcXkbLatchLockState(ClientPtr client)
+static int ProcXkbLatchLockState(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbLatchLockStateReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -747,8 +741,7 @@ ProcXkbLatchLockState(ClientPtr client)
     return Success;
 }
 
-int
-ProcXkbGetControls(ClientPtr client)
+static int ProcXkbGetControls(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetControlsReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -815,8 +808,7 @@ ProcXkbGetControls(ClientPtr client)
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
-int
-ProcXkbSetControls(ClientPtr client)
+static int ProcXkbSetControls(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbSetControlsReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -1456,8 +1448,7 @@ static void XkbAssembleMap(ClientPtr client, XkbDescPtr xkb,
         XkbWriteVirtualModMap(xkb, rep.firstVModMapKey, rep.nVModMapKeys, rpcbuf);
 }
 
-int
-ProcXkbGetMap(ClientPtr client)
+static int ProcXkbGetMap(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -2765,8 +2756,7 @@ _XkbSetMap(ClientPtr client, DeviceIntPtr dev, xkbSetMapReq * req, char *values)
     return BadAlloc;
 }
 
-int
-ProcXkbSetMap(ClientPtr client)
+static int ProcXkbSetMap(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -2920,8 +2910,7 @@ XkbAssembleCompatMap(ClientPtr client,
         x_rpcbuf_pad(rpcbuf);
 }
 
-int
-ProcXkbGetCompatMap(ClientPtr client)
+static int ProcXkbGetCompatMap(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetCompatMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3127,8 +3116,7 @@ _XkbSetCompatMap(ClientPtr client, DeviceIntPtr dev,
     return Success;
 }
 
-int
-ProcXkbSetCompatMap(ClientPtr client)
+static int ProcXkbSetCompatMap(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetCompatMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3190,8 +3178,7 @@ ProcXkbSetCompatMap(ClientPtr client)
     return Success;
 }
 
-int
-ProcXkbGetIndicatorState(ClientPtr client)
+static int ProcXkbGetIndicatorState(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetIndicatorStateReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3260,8 +3247,7 @@ XkbAssembleIndicatorMap(ClientPtr client,
     }
 }
 
-int
-ProcXkbGetIndicatorMap(ClientPtr client)
+static int ProcXkbGetIndicatorMap(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetIndicatorMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3344,8 +3330,7 @@ _XkbSetIndicatorMap(ClientPtr client, DeviceIntPtr dev,
     return Success;
 }
 
-int
-ProcXkbSetIndicatorMap(ClientPtr client)
+static int ProcXkbSetIndicatorMap(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetIndicatorMapReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3409,8 +3394,7 @@ ProcXkbSetIndicatorMap(ClientPtr client)
     return Success;
 }
 
-int
-ProcXkbGetNamedIndicator(ClientPtr client)
+static int ProcXkbGetNamedIndicator(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetNamedIndicatorReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3607,8 +3591,7 @@ _XkbSetNamedIndicator(ClientPtr client, DeviceIntPtr dev,
     return Success;
 }
 
-int
-ProcXkbSetNamedIndicator(ClientPtr client)
+static int ProcXkbSetNamedIndicator(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbSetNamedIndicatorReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -3895,8 +3878,7 @@ XkbAssembleNames(ClientPtr client, XkbDescPtr xkb, xkbGetNamesReply rep, x_rpcbu
     }
 }
 
-int
-ProcXkbGetNames(ClientPtr client)
+static int ProcXkbGetNames(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetNamesReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -4337,8 +4319,7 @@ _XkbSetNames(ClientPtr client, DeviceIntPtr dev, xkbSetNamesReq * stuff)
     return Success;
 }
 
-int
-ProcXkbSetNames(ClientPtr client)
+static int ProcXkbSetNames(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetNamesReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -4466,37 +4447,6 @@ ProcXkbSetNames(ClientPtr client)
 #include "xkbgeom_priv.h"
 
 #define	XkbSizeCountedString(s)  ((s)?((((2+strlen((s)))+3)/4)*4):4)
-
-/**
- * Write the zero-terminated string str into wire as a pascal string with a
- * 16-bit length field prefixed before the actual string.
- *
- * @param wire The destination array, usually the wire struct
- * @param str The source string as zero-terminated C string
- * @param swap If TRUE, the length field is swapped.
- *
- * @return The input string in the format <string length><string> with a
- * (swapped) 16 bit string length, non-zero terminated.
- */
-static char *
-XkbWriteCountedString(char *wire, const char *str, Bool swap)
-{
-    CARD16 len, *pLen, paddedLen;
-
-    if (!str)
-        return wire;
-
-    len = strlen(str);
-    pLen = (CARD16 *) wire;
-    *pLen = len;
-    if (swap) {
-        swaps(pLen);
-    }
-    paddedLen = pad_to_int32(sizeof(len) + len) - sizeof(len);
-    strncpy(&wire[sizeof(len)], str, paddedLen);
-    wire += sizeof(len) + paddedLen;
-    return wire;
-}
 
 static int
 XkbSizeGeomProperties(XkbGeometryPtr geom)
@@ -4889,8 +4839,7 @@ XkbAssembleGeometry(ClientPtr client,
     }
 }
 
-int
-ProcXkbGetGeometry(ClientPtr client)
+static int ProcXkbGetGeometry(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetGeometryReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -5495,8 +5444,7 @@ _XkbSetGeometry(ClientPtr client, DeviceIntPtr dev, xkbSetGeometryReq * stuff)
     return Success;
 }
 
-int
-ProcXkbSetGeometry(ClientPtr client)
+static int ProcXkbSetGeometry(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetGeometryReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -5537,8 +5485,7 @@ ProcXkbSetGeometry(ClientPtr client)
     return Success;
 }
 
-int
-ProcXkbPerClientFlags(ClientPtr client)
+static int ProcXkbPerClientFlags(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbPerClientFlagsReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -5680,8 +5627,7 @@ GetComponentSpec(ClientPtr client, xkbGetKbdByNameReq *stuff,
     return (char *) str;
 }
 
-int
-ProcXkbListComponents(ClientPtr client)
+static int ProcXkbListComponents(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbListComponentsReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -5761,8 +5707,7 @@ XkbConvertGetByNameComponents(Bool toXkm, unsigned orig)
     return rtrn;
 }
 
-int
-ProcXkbGetKbdByName(ClientPtr client)
+static int ProcXkbGetKbdByName(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbGetKbdByNameReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -6362,8 +6307,7 @@ FillDeviceLedFBs(DeviceIntPtr dev, int class, int id, unsigned wantLength,
         return BadLength;
 }
 
-int
-ProcXkbGetDeviceInfo(ClientPtr client)
+static int ProcXkbGetDeviceInfo(ClientPtr client)
 {
     X_REQUEST_HEAD_STRUCT(xkbGetDeviceInfoReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -6389,6 +6333,9 @@ ProcXkbGetDeviceInfo(ClientPtr client)
         wanted &= ~XkbXI_ButtonActionsMask;
     if ((!dev->kbdfeed) && (!dev->leds))
         wanted &= ~XkbXI_IndicatorsMask;
+
+    if (dev->name && strlen(dev->name) > 0xffff)
+        return BadLength;
 
     nameLen = XkbSizeCountedString(dev->name);
 
@@ -6461,36 +6408,32 @@ ProcXkbGetDeviceInfo(ClientPtr client)
 
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 
-    if (rpcbuf.swapped) {
-        swaps(&reply.present);
-        swaps(&reply.supported);
-        swaps(&reply.unsupported);
-        swaps(&reply.nDeviceLedFBs);
-        swaps(&reply.dfltKbdFB);
-        swaps(&reply.dfltLedFB);
-        swapl(&reply.devType);
-    }
+    X_REPLY_FIELD_CARD16(present);
+    X_REPLY_FIELD_CARD16(supported);
+    X_REPLY_FIELD_CARD16(unsupported);
+    X_REPLY_FIELD_CARD16(nDeviceLedFBs);
+    X_REPLY_FIELD_CARD16(dfltKbdFB);
+    X_REPLY_FIELD_CARD16(dfltLedFB);
+    X_REPLY_FIELD_CARD32(devType);
 
-    int sz = nameLen + reply.nBtnsRtrn * sizeof(xkbActionWireDesc) + led_len;
-    char *buf = x_rpcbuf_reserve(&rpcbuf, sz);
-    if (!buf)
-        return BadAlloc;
-    char *walk = buf;
+    x_rpcbuf_write_counted_string_pad(&rpcbuf, dev->name);
 
-    XkbWriteCountedString(walk, dev->name, client->swapped);
-    walk += nameLen;
+    if (reply.nBtnsRtrn > 0)
+        x_rpcbuf_write_CARD8s(&rpcbuf,
+                              (CARD8 *)&dev->button->xkb_acts[reply.firstBtnRtrn],
+                              (size_t)reply.nBtnsRtrn * sizeof(xkbActionWireDesc));
 
-    if (reply.nBtnsRtrn > 0) {
-        memcpy(walk,
-               &dev->button->xkb_acts[reply.firstBtnRtrn],
-               sizeof(xkbActionWireDesc)*reply.nBtnsRtrn);
-        walk += sizeof(xkbActionWireDesc)*reply.nBtnsRtrn;
-    }
+    if (rpcbuf.error)
+        return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 
-    length -= walk - buf;
+    length -= (int)rpcbuf.wpos;
 
     if (nDeviceLedFBs > 0) {
-        status = FillDeviceLedFBs(dev, ledClass, ledID, length, walk, client);
+        char *ledbuf = x_rpcbuf_reserve(&rpcbuf, length);
+        if (!ledbuf)
+            return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
+
+        status = FillDeviceLedFBs(dev, ledClass, ledID, length, ledbuf, client);
         if (status != Success) {
             x_rpcbuf_clear(&rpcbuf);
             return status;
@@ -6503,14 +6446,6 @@ ProcXkbGetDeviceInfo(ClientPtr client)
         x_rpcbuf_clear(&rpcbuf);
         return BadLength;
     }
-
-    X_REPLY_FIELD_CARD16(present);
-    X_REPLY_FIELD_CARD16(supported);
-    X_REPLY_FIELD_CARD16(unsupported);
-    X_REPLY_FIELD_CARD16(nDeviceLedFBs);
-    X_REPLY_FIELD_CARD16(dfltKbdFB);
-    X_REPLY_FIELD_CARD16(dfltLedFB);
-    X_REPLY_FIELD_CARD32(devType);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -6792,8 +6727,7 @@ _XkbSetDeviceInfo(ClientPtr client, DeviceIntPtr dev,
     return Success;
 }
 
-int
-ProcXkbSetDeviceInfo(ClientPtr client)
+static int ProcXkbSetDeviceInfo(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetDeviceInfoReq);
     X_REQUEST_FIELD_CARD16(deviceSpec);
@@ -6860,8 +6794,7 @@ ProcXkbSetDeviceInfo(ClientPtr client)
     return Success;
 }
 
-int
-ProcXkbSetDebuggingFlags(ClientPtr client)
+static int ProcXkbSetDebuggingFlags(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xkbSetDebuggingFlagsReq);
     X_REQUEST_FIELD_CARD32(affectFlags);

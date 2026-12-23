@@ -199,6 +199,8 @@ ssize_t _XSERVTransWrite (
 
 int _XSERVTransSendFd (XtransConnInfo ciptr, int fd, int do_close);
 
+int _XSERVTransCanSendFds (XtransConnInfo ciptr, int num);
+
 int _XSERVTransRecvFd (XtransConnInfo ciptr);
 
 int _XSERVTransDisconnect (

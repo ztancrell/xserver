@@ -1464,8 +1464,7 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
             /* Reallocate and clear all new items if the buffer grows. */
             if (!XkbGeomRealloc
                 ((void **) &dst->geom->properties, dst->geom->sz_properties,
-                 src->geom->num_properties, sizeof(XkbPropertyRec),
-                 XKB_GEOM_CLEAR_EXCESS))
+                 src->geom->num_properties, sizeof(XkbPropertyRec)))
                 return FALSE;
             /* We don't set num_properties as we need it to try and avoid
              * too much reallocing. */
@@ -1527,8 +1526,7 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
             /* Reallocate and clear all new items if the buffer grows. */
             if (!XkbGeomRealloc
                 ((void **) &dst->geom->colors, dst->geom->sz_colors,
-                 src->geom->num_colors, sizeof(XkbColorRec),
-                 XKB_GEOM_CLEAR_EXCESS))
+                 src->geom->num_colors, sizeof(XkbColorRec)))
                 return FALSE;
             dst->geom->sz_colors = src->geom->num_colors;
 
@@ -1569,40 +1567,40 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
 
         /* shapes */
         /* shapes break down into outlines, which break down into points. */
-        if (dst->geom->num_shapes) {
+        if (dst->geom->shapes) {
             for (i = 0, dshape = dst->geom->shapes;
                  i < dst->geom->num_shapes; i++, dshape++) {
                 for (j = 0, doutline = dshape->outlines;
-                     j < dshape->num_outlines; j++, doutline++) {
-                    if (doutline->sz_points)
-                        free(doutline->points);
-                }
+                     j < dshape->num_outlines; j++, doutline++)
+                    free(doutline->points);
 
-                if (dshape->sz_outlines) {
-                    free(dshape->outlines);
-                    dshape->outlines = NULL;
-                }
-
-                dshape->num_outlines = 0;
-                dshape->sz_outlines = 0;
+                free(dshape->outlines);
+                dshape->outlines = NULL;
+                dshape->num_outlines = dshape->sz_outlines = 0;
             }
         }
+        free(dst->geom->shapes);
+        dst->geom->shapes = NULL;
+        dst->geom->num_shapes = 0;
+        dst->geom->sz_shapes = 0;
 
         if (src->geom->num_shapes) {
-            /* Reallocate and clear all items. */
-            if (!XkbGeomRealloc
-                ((void **) &dst->geom->shapes, dst->geom->sz_shapes,
-                 src->geom->num_shapes, sizeof(XkbShapeRec),
-                 XKB_GEOM_CLEAR_ALL))
+            dst->geom->shapes =
+                calloc(src->geom->num_shapes, sizeof(XkbShapeRec));
+            if (!dst->geom->shapes)
                 return FALSE;
+            dst->geom->sz_shapes = src->geom->num_shapes;
 
             for (i = 0, sshape = src->geom->shapes, dshape = dst->geom->shapes;
                  i < src->geom->num_shapes; i++, sshape++, dshape++) {
+                dst->geom->num_shapes = i + 1;
                 if (sshape->num_outlines) {
                     tmp = calloc(sshape->num_outlines, sizeof(XkbOutlineRec));
                     if (!tmp)
                         return FALSE;
                     dshape->outlines = tmp;
+                    dshape->num_outlines = sshape->num_outlines;
+                    dshape->sz_outlines = sshape->num_outlines;
 
                     for (j = 0,
                          soutline = sshape->outlines,
@@ -1627,8 +1625,6 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                     }
                 }
 
-                dshape->num_outlines = sshape->num_outlines;
-                dshape->sz_outlines = sshape->num_outlines;
                 dshape->name = sshape->name;
                 dshape->bounds = sshape->bounds;
 
@@ -1662,62 +1658,40 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                     }
                 }
             }
-
-            dst->geom->num_shapes = src->geom->num_shapes;
-            dst->geom->sz_shapes = src->geom->num_shapes;
-        }
-        else {
-            if (dst->geom->sz_shapes) {
-                free(dst->geom->shapes);
-            }
-            dst->geom->shapes = NULL;
-            dst->geom->num_shapes = 0;
-            dst->geom->sz_shapes = 0;
         }
 
         /* sections */
         /* sections break down into doodads, and also into rows, which break
          * down into keys. */
-        if (dst->geom->num_sections) {
+        if (dst->geom->sections) {
             for (i = 0, dsection = dst->geom->sections;
                  i < dst->geom->num_sections; i++, dsection++) {
                 for (j = 0, drow = dsection->rows;
-                     j < dsection->num_rows; j++, drow++) {
-                    if (drow->num_keys)
-                        free(drow->keys);
-                }
+                     j < dsection->num_rows; j++, drow++)
+                    free(drow->keys);
 
-                if (dsection->num_rows)
-                    free(dsection->rows);
-
-                /* cut and waste from geom/doodad below. */
-                for (j = 0, ddoodad = dsection->doodads;
-                     j < dsection->num_doodads; j++, ddoodad++) {
-                    if (ddoodad->any.type == XkbTextDoodad) {
-                        free(ddoodad->text.text);
-                        ddoodad->text.text = NULL;
-                        free(ddoodad->text.font);
-                        ddoodad->text.font = NULL;
-                    }
-                    else if (ddoodad->any.type == XkbLogoDoodad) {
-                        free(ddoodad->logo.logo_name);
-                        ddoodad->logo.logo_name = NULL;
-                    }
-                }
-
-                free(dsection->doodads);
+                free(dsection->rows);
+                dsection->rows = NULL;
+                dsection->num_rows = dsection->sz_rows = 0;
+                XkbFreeGeomDoodads(dsection->doodads,
+                                   dsection->num_doodads, TRUE);
+                dsection->doodads = NULL;
+                dsection->num_doodads = dsection->sz_doodads = 0;
+                XkbFreeGeomOverlays(dsection);
             }
 
             dst->geom->num_sections = 0;
         }
+        free(dst->geom->sections);
+        dst->geom->sections = NULL;
+        dst->geom->sz_sections = 0;
 
         if (src->geom->num_sections) {
-            /* Reallocate and clear all items. */
-            if (!XkbGeomRealloc
-                ((void **) &dst->geom->sections, dst->geom->sz_sections,
-                 src->geom->num_sections, sizeof(XkbSectionRec),
-                 XKB_GEOM_CLEAR_ALL))
+            dst->geom->sections =
+                calloc(src->geom->num_sections, sizeof(XkbSectionRec));
+            if (!dst->geom->sections)
                 return FALSE;
+
             dst->geom->num_sections = src->geom->num_sections;
             dst->geom->sz_sections = src->geom->num_sections;
 
@@ -1726,6 +1700,12 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                  dsection = dst->geom->sections;
                  i < src->geom->num_sections; i++, ssection++, dsection++) {
                 *dsection = *ssection;
+                dsection->rows = NULL;
+                dsection->doodads = NULL;
+                dsection->overlays = NULL;
+                dsection->num_rows = dsection->sz_rows = 0;
+                dsection->num_doodads = dsection->sz_doodads = 0;
+                dsection->num_overlays = dsection->sz_overlays = 0;
                 if (ssection->num_rows) {
                     tmp = calloc(ssection->num_rows, sizeof(XkbRowRec));
                     if (!tmp)
@@ -1763,6 +1743,7 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                     dsection->doodads = NULL;
                 }
 
+                dsection->num_doodads = ssection->num_doodads;
                 dsection->sz_doodads = ssection->num_doodads;
                 for (k = 0,
                      sdoodad = ssection->doodads,
@@ -1781,47 +1762,21 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                                 strdup(sdoodad->logo.logo_name);
                     }
                 }
-                dsection->overlays = NULL;
                 dsection->sz_overlays = 0;
                 dsection->num_overlays = 0;
             }
         }
-        else {
-            if (dst->geom->sz_sections) {
-                free(dst->geom->sections);
-            }
-
-            dst->geom->sections = NULL;
-            dst->geom->num_sections = 0;
-            dst->geom->sz_sections = 0;
-        }
 
         /* doodads */
-        if (dst->geom->num_doodads) {
-            for (i = src->geom->num_doodads,
-                 ddoodad = dst->geom->doodads +
-                 src->geom->num_doodads;
-                 i < dst->geom->num_doodads; i++, ddoodad++) {
-                if (ddoodad->any.type == XkbTextDoodad) {
-                    free(ddoodad->text.text);
-                    ddoodad->text.text = NULL;
-                    free(ddoodad->text.font);
-                    ddoodad->text.font = NULL;
-                }
-                else if (ddoodad->any.type == XkbLogoDoodad) {
-                    free(ddoodad->logo.logo_name);
-                    ddoodad->logo.logo_name = NULL;
-                }
-            }
-            dst->geom->num_doodads = 0;
-        }
+        XkbFreeGeomDoodads(dst->geom->doodads, dst->geom->num_doodads, TRUE);
+        dst->geom->doodads = NULL;
+        dst->geom->num_doodads = 0;
+        dst->geom->sz_doodads = 0;
 
         if (src->geom->num_doodads) {
-            /* Reallocate and clear all items. */
-            if (!XkbGeomRealloc
-                ((void **) &dst->geom->doodads, dst->geom->sz_doodads,
-                 src->geom->num_doodads, sizeof(XkbDoodadRec),
-                 XKB_GEOM_CLEAR_ALL))
+            dst->geom->doodads =
+                calloc(src->geom->num_doodads, sizeof(XkbDoodadRec));
+            if (!dst->geom->doodads)
                 return FALSE;
 
             dst->geom->sz_doodads = src->geom->num_doodads;
@@ -1846,25 +1801,13 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
 
             dst->geom->num_doodads = dst->geom->sz_doodads;
         }
-        else {
-            if (dst->geom->sz_doodads) {
-                free(dst->geom->doodads);
-            }
-
-            dst->geom->doodads = NULL;
-            dst->geom->num_doodads = 0;
-            dst->geom->sz_doodads = 0;
-        }
 
         /* key aliases */
         if (src->geom->num_key_aliases) {
-            /* Reallocate but don't clear any items. There is no need
-             * to clear anything because data is immediately copied
-             * over the whole memory area with memcpy. */
+            /* Reallocate; the entire allocation is immediately overwritten. */
             if (!XkbGeomRealloc
                 ((void **) &dst->geom->key_aliases, dst->geom->sz_key_aliases,
-                 src->geom->num_key_aliases, 2 * XkbKeyNameLength,
-                 XKB_GEOM_CLEAR_NONE))
+                 src->geom->num_key_aliases, 2 * XkbKeyNameLength))
                 return FALSE;
 
             dst->geom->sz_key_aliases = src->geom->num_key_aliases;

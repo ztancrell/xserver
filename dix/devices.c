@@ -76,6 +76,8 @@ SOFTWARE.
 #include "resource.h"
 #include "windowstr.h"
 #include "inputstr.h"
+#include "os.h"
+#include "os/xrealloc_priv.h"
 #include "scrnintstr.h"
 #include "cursorstr.h"
 #include "dixstruct.h"
@@ -165,10 +167,15 @@ DeviceSetProperty(DeviceIntPtr dev, Atom property, XIPropertyValuePtr prop,
             return BadAccess;
 
         if (!checkonly) {
+            Bool ok = TRUE;
+
             if ((*((CARD8 *) prop->data)) && !dev->enabled)
-                EnableDevice(dev, TRUE);
+                ok = EnableDevice(dev, TRUE);
             else if (!(*((CARD8 *) prop->data)) && dev->enabled)
-                DisableDevice(dev, TRUE);
+                ok = DisableDevice(dev, TRUE);
+            /* the only commit-pass error XIChangeDeviceProperty() honors */
+            if (!ok)
+                return BadImplementation;
         }
     }
     else if (property == XIGetKnownProperty(XI_PROP_TRANSFORM)) {
@@ -1345,15 +1352,25 @@ AllocValuatorClass(ValuatorClassPtr src, int numAxes)
         double d;
     };
 
-    int size =
-        sizeof(union align_u) + numAxes * (sizeof(double) + sizeof(AxisInfo));
-    union align_u *align = (union align_u *) realloc(src, size);
+    const size_t axis_size = sizeof(double) + sizeof(AxisInfo);
+    size_t old_size = 0, size;
+    xrealloc_result result;
+    union align_u *align;
 
-    if (!align)
+    if (numAxes < 0 || (size_t) numAxes >
+        (SIZE_MAX - sizeof(union align_u)) / axis_size)
         return NULL;
-
-    if (!src)
-        memset(align, 0, size);
+    if (src) {
+        if (src->numAxes < 0 || (size_t) src->numAxes >
+            (SIZE_MAX - sizeof(union align_u)) / axis_size)
+            return NULL;
+        old_size = sizeof(union align_u) + src->numAxes * axis_size;
+    }
+    size = sizeof(union align_u) + (size_t) numAxes * axis_size;
+    result = xrealloczero(src, old_size, size);
+    if (!result.success)
+        return NULL;
+    align = result.ptr;
 
     ValuatorClassPtr v = &align->valc;
     v->numAxes = numAxes;
@@ -2160,8 +2177,9 @@ DoChangeKeyboardControl(ClientPtr client, DeviceIntPtr keybd, XID *vlist,
 int
 ProcChangeKeyboardControl(ClientPtr client)
 {
-    REQUEST(xChangeKeyboardControlReq);
-    REQUEST_AT_LEAST_SIZE(xChangeKeyboardControlReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeKeyboardControlReq);
+    X_REQUEST_FIELD_CARD32(mask);
+    X_REQUEST_REST_CARD32();
 
     BITS32 vmask = stuff->mask;
     if (client->req_len !=
@@ -2507,15 +2525,16 @@ RecalculateMasterButtons(DeviceIntPtr slave)
             .buttons.num_buttons = maxbuttons
         };
 
-        master->button->numButtons = maxbuttons;
         if (last_num_buttons < maxbuttons) {
-            master->button->xkb_acts = XNFreallocarray(master->button->xkb_acts,
-                                                       maxbuttons,
-                                                       sizeof(XkbAction));
-            memset(&master->button->xkb_acts[last_num_buttons],
-                   0,
-                   (maxbuttons - last_num_buttons) * sizeof(XkbAction));
+            xrealloc_result result =
+                xreallocarrayzero(master->button->xkb_acts,
+                                  last_num_buttons, maxbuttons,
+                                  sizeof(XkbAction));
+            if (!result.success)
+                return;
+            master->button->xkb_acts = result.ptr;
         }
+        master->button->numButtons = maxbuttons;
 
         memcpy(&event.buttons.names, master->button->labels, maxbuttons *
                sizeof(Atom));

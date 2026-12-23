@@ -103,6 +103,9 @@ Equipment Corporation.
 
 #include <dix-config.h>
 
+#include "os.h"
+#include "os/xrealloc_priv.h"
+
 #include <stdbool.h>
 #include <assert.h>
 #include <X11/X.h>
@@ -4921,11 +4924,13 @@ SetInputFocus(ClientPtr client,
             depth++;
         if (depth > focus->traceSize) {
             const size_t num = depth+1;
-            WindowPtr *wins = reallocarray(focus->trace, num, sizeof(WindowPtr));
-            if (!wins)
+            xrealloc_result result =
+                xreallocarrayzero(focus->trace, focus->traceSize, num,
+                                  sizeof(WindowPtr));
+            if (!result.success)
                 return BadAlloc;
+            focus->trace = result.ptr;
             focus->traceSize = num;
-            focus->trace = wins;
         }
         focus->traceGood = depth;
         depth--;
@@ -4984,9 +4989,7 @@ ProcGetInputFocus(ClientPtr client)
     else
         reply.focus = focus->win->drawable.id;
 
-    if (client->swapped) {
-        swapl(&reply.focus);
-    }
+    X_REPLY_FIELD_CARD32(focus);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -5063,14 +5066,15 @@ ProcGrabPointer(ClientPtr client)
 int
 ProcChangeActivePointerGrab(ClientPtr client)
 {
+    X_REQUEST_HEAD_STRUCT(xChangeActivePointerGrabReq);
+    X_REQUEST_FIELD_CARD32(cursor);
+    X_REQUEST_FIELD_CARD32(time);
+    X_REQUEST_FIELD_CARD16(eventMask);
+
     DeviceIntPtr device;
     GrabPtr grab;
     CursorPtr newCursor, oldCursor;
-
-    REQUEST(xChangeActivePointerGrabReq);
     TimeStamp time;
-
-    REQUEST_SIZE_MATCH(xChangeActivePointerGrabReq);
     if (stuff->eventMask & ~PointerGrabMask) {
         client->errorValue = stuff->eventMask;
         return BadValue;
@@ -5268,14 +5272,15 @@ GrabDevice(ClientPtr client, DeviceIntPtr dev,
 int
 ProcGrabKeyboard(ClientPtr client)
 {
-    BYTE status;
+    X_REQUEST_HEAD_STRUCT(xGrabKeyboardReq);
+    X_REQUEST_FIELD_CARD32(grabWindow);
+    X_REQUEST_FIELD_CARD32(time);
 
-    REQUEST(xGrabKeyboardReq);
+    BYTE status;
     int result;
     DeviceIntPtr keyboard = PickKeyboard(client);
     GrabMask mask;
 
-    REQUEST_SIZE_MATCH(xGrabKeyboardReq);
     UpdateCurrentTime();
 
     mask.core = KeyPressMask | KeyReleaseMask;
@@ -5401,15 +5406,13 @@ ProcQueryPointer(ClientPtr client)
         reply.winY = 0;
     }
 
-    if (client->swapped) {
-        swapl(&reply.root);
-        swapl(&reply.child);
-        swaps(&reply.rootX);
-        swaps(&reply.rootY);
-        swaps(&reply.winX);
-        swaps(&reply.winY);
-        swaps(&reply.mask);
-    }
+    X_REPLY_FIELD_CARD32(root);
+    X_REPLY_FIELD_CARD32(child);
+    X_REPLY_FIELD_CARD16(rootX);
+    X_REPLY_FIELD_CARD16(rootY);
+    X_REPLY_FIELD_CARD16(winX);
+    X_REPLY_FIELD_CARD16(winY);
+    X_REPLY_FIELD_CARD16(mask);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }

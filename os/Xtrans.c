@@ -688,6 +688,12 @@ int _XSERVTransSendFd (XtransConnInfo ciptr, int fd, int do_close)
     return ciptr->transptr->SendFd(ciptr, fd, do_close);
 }
 
+/* TRUE if num more fds fit in the send queue */
+int _XSERVTransCanSendFds (XtransConnInfo ciptr, int num)
+{
+    return nFd(&ciptr->send_fds) + num <= MAX_QUEUED_FDS;
+}
+
 int _XSERVTransRecvFd (XtransConnInfo ciptr)
 {
     return ciptr->transptr->RecvFd(ciptr);

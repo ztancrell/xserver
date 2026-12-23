@@ -43,6 +43,7 @@
 #include "Xext/randr/randrstr_priv.h"
 
 #include "os.h"
+#include "os/xrealloc_priv.h"
 #include "../os-support/linux/systemd-logind.h"
 
 #include "xf86_pci_priv.h"
@@ -57,6 +58,8 @@
 #include "Pci.h"
 #include "xf86platformBus_priv.h"
 #include "xf86Xinput_priv.h"
+#include "../loader/xf86ProcVectorDebug.h"
+
 #include "xf86Config.h"
 #include "xf86Crtc.h"
 #include "seatd-libseat.h"
@@ -74,9 +77,15 @@ xf86_add_platform_device(struct OdevAttributes *attribs, Bool unowned)
     dev->pdev = NULL;
     dev->flags = unowned ? XF86_PDEV_UNOWNED : 0;
 
-    xf86_platform_devices = XNFreallocarray(xf86_platform_devices,
-                                            xf86_num_platform_devices + 1,
-                                            sizeof(*xf86_platform_devices));
+    xrealloc_result result =
+        xreallocarrayzero(xf86_platform_devices, xf86_num_platform_devices,
+                          xf86_num_platform_devices + 1,
+                          sizeof(*xf86_platform_devices));
+    if (!result.success) {
+        free(dev);
+        return -1;
+    }
+    xf86_platform_devices = result.ptr;
     xf86_platform_devices[xf86_num_platform_devices] = dev;
     xf86_num_platform_devices++;
     return 0;
@@ -483,6 +492,9 @@ xf86ClaimPlatformSlot(struct xf86_platform_device * d, DriverPtr drvp,
 
     if (xf86CheckSlot(d, BUS_PLATFORM)) {
         num = xf86AllocateEntity();
+        if (num == -1)
+            return -1;
+
         p = xf86Entities[num];
         p->driver = drvp;
         p->chipset = chipset;
@@ -551,18 +563,40 @@ static Bool doPlatformProbe(struct xf86_platform_device *dev, DriverPtr drvp,
     }
 
     if (entity != -1) {
-        if ((dev->flags & XF86_PDEV_SERVER_FD) && (!drvp->driverFunc ||
-                !drvp->driverFunc(NULL, SUPPORTS_SERVER_FDS, NULL))) {
-            seatd_libseat_close_graphics(dev->attribs->fd);
-            systemd_logind_release_fd(dev->attribs->major, dev->attribs->minor, dev->attribs->fd);
-            dev->attribs->fd = -1;
-            dev->flags &= ~XF86_PDEV_SERVER_FD;
+        if (dev->flags & XF86_PDEV_SERVER_FD) {
+            bool supports_server_fds = FALSE;
+            if (drvp->driverFunc) {
+#ifdef XF86_PROC_VECTOR_DEBUG
+                xf86ProcVectorDebugSnapshot proc_vector_snapshot;
+                xf86ProcVectorDebugBegin(&proc_vector_snapshot);
+#endif
+                supports_server_fds =
+                    drvp->driverFunc(NULL, SUPPORTS_SERVER_FDS, NULL);
+#ifdef XF86_PROC_VECTOR_DEBUG
+                xf86ProcVectorDebugEnd(&proc_vector_snapshot, drvp->driverName,
+                                       "driverFunc(SUPPORTS_SERVER_FDS)");
+#endif
+            }
+            if (!supports_server_fds) {
+                seatd_libseat_close_graphics(dev->attribs->fd);
+                systemd_logind_release_fd(dev->attribs->major, dev->attribs->minor, dev->attribs->fd);
+                dev->attribs->fd = -1;
+                dev->flags &= ~XF86_PDEV_SERVER_FD;
+            }
         }
 
+#ifdef XF86_PROC_VECTOR_DEBUG
+        xf86ProcVectorDebugSnapshot proc_vector_snapshot;
+        xf86ProcVectorDebugBegin(&proc_vector_snapshot);
+#endif
         if (drvp->platformProbe(drvp, entity, flags, dev, match_data))
             foundScreen = TRUE;
         else
             xf86UnclaimPlatformSlot(dev, gdev);
+#ifdef XF86_PROC_VECTOR_DEBUG
+        xf86ProcVectorDebugEnd(&proc_vector_snapshot, drvp->driverName,
+                               "platformProbe");
+#endif
     }
     return foundScreen;
 }

@@ -53,10 +53,8 @@ proc_present_query_version(ClientPtr client)
         reply.minorVersion = stuff->minorVersion;
     }
 
-    if (client->swapped) {
-        swapl(&reply.majorVersion);
-        swapl(&reply.minorVersion);
-    }
+    X_REPLY_FIELD_CARD32(majorVersion);
+    X_REPLY_FIELD_CARD32(minorVersion);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -215,11 +213,14 @@ proc_present_pixmap(ClientPtr client)
 static int
 proc_present_notify_msc(ClientPtr client)
 {
-    REQUEST(xPresentNotifyMSCReq);
+    X_REQUEST_HEAD_STRUCT(xPresentNotifyMSCReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(serial);
+    X_REQUEST_FIELD_CARD64(target_msc);
+    X_REQUEST_FIELD_CARD64(divisor);
+    X_REQUEST_FIELD_CARD64(remainder);
     WindowPtr   window;
     int         rc;
-
-    REQUEST_SIZE_MATCH(xPresentNotifyMSCReq);
     rc = dixLookupWindow(&window, stuff->window, client, DixReadAccess);
     if (rc != Success)
         return rc;
@@ -289,9 +290,7 @@ proc_present_query_capabilities (ClientPtr client)
         .capabilities = present_query_capabilities(crtc)
     };
 
-    if (client->swapped) {
-        swapl(&reply.capabilities);
-    }
+    X_REPLY_FIELD_CARD32(capabilities);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -366,19 +365,6 @@ proc_present_dispatch(ClientPtr client)
     return BadRequest;
 }
 
-static int _X_COLD
-sproc_present_notify_msc(ClientPtr client)
-{
-    REQUEST(xPresentNotifyMSCReq);
-    REQUEST_SIZE_MATCH(xPresentNotifyMSCReq);
-
-    swapl(&stuff->window);
-    swapll(&stuff->target_msc);
-    swapll(&stuff->divisor);
-    swapll(&stuff->remainder);
-    return proc_present_notify_msc(client);
-}
-
 int _X_COLD
 sproc_present_dispatch(ClientPtr client)
 {
@@ -390,7 +376,7 @@ sproc_present_dispatch(ClientPtr client)
         case X_PresentPixmap:
             return proc_present_pixmap(client);
         case X_PresentNotifyMSC:
-            return sproc_present_notify_msc(client);
+            return proc_present_notify_msc(client);
         case X_PresentSelectInput:
             return proc_present_select_input(client);
         case X_PresentQueryCapabilities:

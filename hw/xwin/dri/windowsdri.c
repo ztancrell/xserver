@@ -56,11 +56,9 @@ ProcWindowsDRIQueryVersion(ClientPtr client)
         .patchVersion = SERVER_WINDOWSDRI_PATCH_VERSION,
     };
 
-    if (client->swapped) {
-        swaps(&reply.majorVersion);
-        swaps(&reply.minorVersion);
-        swapl(&reply.patchVersion);
-    }
+    X_REPLY_FIELD_CARD16(majorVersion);
+    X_REPLY_FIELD_CARD16(minorVersion);
+    X_REPLY_FIELD_CARD32(patchVersion);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -101,10 +99,8 @@ ProcWindowsDRIQueryDrawable(ClientPtr client)
     if (rc)
         return rc;
 
-    if (client->swapped) {
-        swapl(&reply.handle);
-        swapl(&reply.drawable_type);
-    }
+    X_REPLY_FIELD_CARD32(handle);
+    X_REPLY_FIELD_CARD32(drawable_type);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -124,9 +120,7 @@ ProcWindowsDRIFBConfigToPixelFormat(ClientPtr client)
         .pixelFormatIndex = glxWinFBConfigIDToPixelFormatIndex(stuff->screen, stuff->fbConfigID)
     };
 
-    if (client->swapped) {
-        swapl(&reply.pixelFormatIndex);
-    }
+    X_REPLY_FIELD_CARD32(pixelFormatIndex);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }

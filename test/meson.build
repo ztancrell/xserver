@@ -79,6 +79,24 @@ rendercheck = find_program('rendercheck', required:false)
 
 subdir('info')
 
+if build_xsixel
+    xsixel_python = find_program('python3')
+    test('SIXEL display and input', xsixel_python,
+         args: [files('scripts/xsixel.py'), xsixel_server],
+         suite: 'xsixel', is_parallel: false)
+    test('SIXEL+ negotiation', xsixel_python,
+         args: [files('scripts/xsixel_protocol.py'), xsixel_server],
+         suite: 'xsixel', is_parallel: false)
+    foreach protocol : ['SIXEL', 'SIXEL+']
+        test(protocol + ' framebuffer', xsixel_python,
+             args: [files('scripts/xsixel_frames.py'), xsixel_server, protocol],
+             suite: 'xsixel', is_parallel: false)
+    endforeach
+    test('SIXEL+ frame pacing', executable('xsixel-pacing-test',
+         ['xsixel-pacing.c', '../hw/xsixel/pacing.c'],
+         include_directories: include_directories('../hw/xsixel')), suite: 'xsixel')
+endif
+
 if get_option('xvfb')
     xvfb_args = [
         xvfb_server.full_path(),
@@ -218,6 +236,7 @@ if build_xorg
      'input.c',
      'list.c',
      'list_zeroinit.c',
+     'listener.c',
      'misc.c',
      'sha1.c',
      'signal-logging.c',
@@ -227,11 +246,13 @@ if build_xorg
      'tests.c',
      'touch.c',
      'xfree86.c',
+     'xtrans-fd.c',
      'xtest.c',
      'ddc-tests.c',
     ]
     unit_c_args = ['-DXORG_TESTS']
     unit_includes = [inc, xorg_inc]
+    unit_deps = [x11_dep, pixman_dep, randrproto_dep, inputproto_dep, libxcvt_dep]
 
     if build_res
         unit_sources += ['hashtabletest.c']
@@ -255,6 +276,7 @@ if build_xorg
         'xi2/protocol-xiwarppointer.c',
         'xi2/protocol-eventconvert.c',
         'xi2/xi2.c',
+        'writefd-error.c',
        ]
        unit_c_args += ['-DLDWRAP_TESTS']
        unit_includes += [include_directories('xi1', 'xi2')]
@@ -266,7 +288,18 @@ if build_xorg
         '-Wl,-wrap,XISetEventMask',
         '-Wl,-wrap,AddResource',
         '-Wl,-wrap,GrabButton',
+        '-Wl,-wrap,_XSERVTransSendFd',
+        '-Wl,-wrap,GrabKey',
        ]
+       if build_xdmcp
+           unit_sources += ['xdmcp.c']
+           unit_c_args += ['-DXDMCP_TESTS']
+           unit_deps += [xdmcp_dep]
+           ldwraps += [
+            '-Wl,-wrap,XdmcpReallocARRAY16',
+            '-Wl,-wrap,XdmcpReallocARRAYofARRAY8',
+           ]
+       endif
     else
        ldwraps = []
        message('ld -wrap required for xi1 & xi2 unit tests, skipping')
@@ -275,7 +308,7 @@ if build_xorg
     unit = executable('tests',
          unit_sources,
          c_args: unit_c_args,
-         dependencies: [x11_dep, pixman_dep, randrproto_dep, inputproto_dep, libxcvt_dep],
+         dependencies: unit_deps,
          include_directories: unit_includes,
          link_args: ldwraps,
          link_with: xorg_link,

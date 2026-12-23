@@ -26,6 +26,8 @@ THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include <dix-config.h>
 
+#include "os/xrealloc_priv.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <X11/X.h>
@@ -271,6 +273,27 @@ XkbFreeGeomRows(XkbSectionPtr section, int first, int count, Bool freeAll)
 
 /***====================================================================***/
 
+void
+XkbFreeGeomOverlays(XkbSectionPtr section)
+{
+    int i, j;
+    XkbOverlayPtr overlay;
+    XkbOverlayRowPtr row;
+
+    for (i = 0, overlay = section->overlays;
+         i < section->num_overlays; i++, overlay++) {
+        for (j = 0, row = overlay->rows; j < overlay->num_rows; j++, row++)
+            free(row->keys);
+        free(overlay->rows);
+        free(overlay->bounds);
+    }
+    free(section->overlays);
+    section->overlays = NULL;
+    section->num_overlays = section->sz_overlays = 0;
+}
+
+/***====================================================================***/
+
 static void
 _XkbClearSection(char *section_in)
 {
@@ -282,6 +305,7 @@ _XkbClearSection(char *section_in)
         XkbFreeGeomDoodads(section->doodads, section->num_doodads, TRUE);
         section->doodads = NULL;
     }
+    XkbFreeGeomOverlays(section);
     return;
 }
 
@@ -370,14 +394,13 @@ XkbFreeGeometry(XkbGeometryPtr geom, unsigned which, Bool freeMap)
 /***====================================================================***/
 
 /**
- * Resize and clear an XKB geometry item array. The array size may
- * grow or shrink unlike in _XkbGeomAlloc.
+ * Resize an XKB geometry item array and zero any newly allocated items.
+ * The array size may grow or shrink unlike in _XkbGeomAlloc.
  *
  * @param buffer[in,out]  buffer to reallocate and clear
  * @param szItems[in]     currently allocated item count for "buffer"
  * @param nrItems[in]     required item count for "buffer"
  * @param itemSize[in]    size of a single item in "buffer"
- * @param clearance[in]   items to clear after reallocation
  *
  * @see _XkbGeomAlloc
  *
@@ -385,11 +408,10 @@ XkbFreeGeometry(XkbGeometryPtr geom, unsigned which, Bool freeMap)
  *         and contents of "buffer" aren't touched.
  */
 Bool
-XkbGeomRealloc(void **buffer, int szItems, int nrItems,
-               int itemSize, XkbGeomClearance clearance)
+XkbGeomRealloc(void **buffer, int szItems, int nrItems, int itemSize)
 {
     void *items;
-    int clearBegin;
+    xrealloc_result result;
 
     /* Check validity of arguments. */
     if (!buffer)
@@ -398,25 +420,12 @@ XkbGeomRealloc(void **buffer, int szItems, int nrItems,
     if (!((items && (szItems > 0)) || (!items && !szItems)))
         return FALSE;
     /* Check if there is need to resize. */
-    if (nrItems != szItems)
-        if (!(items = reallocarray(items, nrItems, itemSize)))
+    if (nrItems != szItems) {
+        result = xreallocarrayzero(items, szItems, nrItems, itemSize);
+        if (!result.success)
             return FALSE;
-    /* Clear specified items to zero. */
-    switch (clearance) {
-    case XKB_GEOM_CLEAR_EXCESS:
-        clearBegin = szItems;
-        break;
-    case XKB_GEOM_CLEAR_ALL:
-        clearBegin = 0;
-        break;
-    case XKB_GEOM_CLEAR_NONE:
-    default:
-        clearBegin = nrItems;
-        break;
+        items = result.ptr;
     }
-    if (items && (clearBegin < nrItems))
-        memset((char *) items + (clearBegin * itemSize), 0,
-               (nrItems - clearBegin) * itemSize);
     *buffer = items;
     return TRUE;
 }
@@ -436,7 +445,7 @@ _XkbGeomAlloc(void **old,
 
     *total = (*num) + num_new;
 
-    if (!XkbGeomRealloc(old, *num, *total, sz_elem, XKB_GEOM_CLEAR_EXCESS)) {
+    if (!XkbGeomRealloc(old, *num, *total, sz_elem)) {
         free(*old);
         (*old) = NULL;
         *total = *num = 0;

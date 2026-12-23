@@ -111,6 +111,32 @@ static void PanoramiXResetProc(ExtensionEntry *);
 int (*SavedProcVector[256]) (ClientPtr client) = {
 NULL,};
 
+static int (*SavedSwappedCreateWindowProc)(ClientPtr client);
+static int (*SavedSwappedCreatePixmapProc)(ClientPtr client);
+static int (*SavedSwappedFreePixmapProc)(ClientPtr client);
+static int (*SavedSwappedCopyAreaProc)(ClientPtr client);
+static int (*SavedSwappedCopyPlaneProc)(ClientPtr client);
+static int (*SavedSwappedClearAreaProc)(ClientPtr client);
+static int (*SavedSwappedSetDashesProc)(ClientPtr client);
+static int (*SavedSwappedSetClipRectanglesProc)(ClientPtr client);
+static int (*SavedSwappedChangeGCProc)(ClientPtr client);
+static int (*SavedSwappedCopyGCProc)(ClientPtr client);
+static int (*SavedSwappedCreateGCProc)(ClientPtr client);
+static int (*SavedSwappedFreeGCProc)(ClientPtr client);
+static int (*SavedSwappedCirculateWindowProc)(ClientPtr client);
+static int (*SavedSwappedGetGeometryProc)(ClientPtr client);
+static int (*SavedSwappedTranslateCoordsProc)(ClientPtr client);
+static int (*SavedSwappedMapWindowProc)(ClientPtr client);
+static int (*SavedSwappedMapSubwindowsProc)(ClientPtr client);
+static int (*SavedSwappedUnmapWindowProc)(ClientPtr client);
+static int (*SavedSwappedUnmapSubwindowsProc)(ClientPtr client);
+static int (*SavedSwappedDestroyWindowProc)(ClientPtr client);
+static int (*SavedSwappedChangeSaveSetProc)(ClientPtr client);
+static int (*SavedSwappedDestroySubwindowsProc)(ClientPtr client);
+static int (*SavedSwappedConfigureWindowProc)(ClientPtr client);
+static int (*SavedSwappedChangeWindowAttributesProc)(ClientPtr client);
+static int (*SavedSwappedReparentWindowProc)(ClientPtr client);
+
 static DevPrivateKeyRec PanoramiXGCKeyRec;
 static DevPrivateKeyRec PanoramiXScreenKeyRec;
 
@@ -494,6 +520,59 @@ PanoramiXExtensionInit(void)
     for (i = 256; i--;)
         SavedProcVector[i] = ProcVector[i];
 
+    SavedSwappedCreateWindowProc = SwappedProcVector[X_CreateWindow];
+    SwappedProcVector[X_CreateWindow] = PanoramiXCreateWindow;
+    SavedSwappedCreatePixmapProc = SwappedProcVector[X_CreatePixmap];
+    SwappedProcVector[X_CreatePixmap] = PanoramiXCreatePixmap;
+    SavedSwappedFreePixmapProc = SwappedProcVector[X_FreePixmap];
+    SwappedProcVector[X_FreePixmap] = PanoramiXFreePixmap;
+    SavedSwappedCopyAreaProc = SwappedProcVector[X_CopyArea];
+    SwappedProcVector[X_CopyArea] = PanoramiXCopyArea;
+    SavedSwappedCopyPlaneProc = SwappedProcVector[X_CopyPlane];
+    SwappedProcVector[X_CopyPlane] = PanoramiXCopyPlane;
+    SavedSwappedClearAreaProc = SwappedProcVector[X_ClearArea];
+    SwappedProcVector[X_ClearArea] = PanoramiXClearToBackground;
+    SavedSwappedSetDashesProc = SwappedProcVector[X_SetDashes];
+    SwappedProcVector[X_SetDashes] = PanoramiXSetDashes;
+    SavedSwappedSetClipRectanglesProc = SwappedProcVector[X_SetClipRectangles];
+    SwappedProcVector[X_SetClipRectangles] = PanoramiXSetClipRectangles;
+    SavedSwappedChangeGCProc = SwappedProcVector[X_ChangeGC];
+    SwappedProcVector[X_ChangeGC] = PanoramiXChangeGC;
+    SavedSwappedCopyGCProc = SwappedProcVector[X_CopyGC];
+    SwappedProcVector[X_CopyGC] = PanoramiXCopyGC;
+    SavedSwappedCreateGCProc = SwappedProcVector[X_CreateGC];
+    SwappedProcVector[X_CreateGC] = PanoramiXCreateGC;
+    SavedSwappedFreeGCProc = SwappedProcVector[X_FreeGC];
+    SwappedProcVector[X_FreeGC] = PanoramiXFreeGC;
+    SavedSwappedCirculateWindowProc = SwappedProcVector[X_CirculateWindow];
+    SwappedProcVector[X_CirculateWindow] = PanoramiXCirculateWindow;
+    SavedSwappedGetGeometryProc = SwappedProcVector[X_GetGeometry];
+    SwappedProcVector[X_GetGeometry] = PanoramiXGetGeometry;
+    SavedSwappedTranslateCoordsProc = SwappedProcVector[X_TranslateCoords];
+    SwappedProcVector[X_TranslateCoords] = PanoramiXTranslateCoords;
+    SavedSwappedMapWindowProc = SwappedProcVector[X_MapWindow];
+    SwappedProcVector[X_MapWindow] = PanoramiXMapWindow;
+    SavedSwappedMapSubwindowsProc = SwappedProcVector[X_MapSubwindows];
+    SwappedProcVector[X_MapSubwindows] = PanoramiXMapSubwindows;
+    SavedSwappedUnmapWindowProc = SwappedProcVector[X_UnmapWindow];
+    SwappedProcVector[X_UnmapWindow] = PanoramiXUnmapWindow;
+    SavedSwappedUnmapSubwindowsProc = SwappedProcVector[X_UnmapSubwindows];
+    SwappedProcVector[X_UnmapSubwindows] = PanoramiXUnmapSubwindows;
+    SavedSwappedDestroyWindowProc = SwappedProcVector[X_DestroyWindow];
+    SwappedProcVector[X_DestroyWindow] = PanoramiXDestroyWindow;
+    SavedSwappedDestroySubwindowsProc = SwappedProcVector[X_DestroySubwindows];
+    SwappedProcVector[X_DestroySubwindows] = PanoramiXDestroySubwindows;
+    SavedSwappedConfigureWindowProc = SwappedProcVector[X_ConfigureWindow];
+    SwappedProcVector[X_ConfigureWindow] = PanoramiXConfigureWindow;
+    SavedSwappedChangeSaveSetProc = SwappedProcVector[X_ChangeSaveSet];
+    SwappedProcVector[X_ChangeSaveSet] = PanoramiXChangeSaveSet;
+    SavedSwappedChangeWindowAttributesProc =
+        SwappedProcVector[X_ChangeWindowAttributes];
+    SwappedProcVector[X_ChangeWindowAttributes] =
+        PanoramiXChangeWindowAttributes;
+    SavedSwappedReparentWindowProc = SwappedProcVector[X_ReparentWindow];
+    SwappedProcVector[X_ReparentWindow] = PanoramiXReparentWindow;
+
     ProcVector[X_CreateWindow] = PanoramiXCreateWindow;
     ProcVector[X_ChangeWindowAttributes] = PanoramiXChangeWindowAttributes;
     ProcVector[X_DestroyWindow] = PanoramiXDestroyWindow;
@@ -840,6 +919,32 @@ PanoramiXResetProc(ExtensionEntry * extEntry)
     screenInfo.numScreens = PanoramiXNumScreens;
     for (i = 256; i--;)
         ProcVector[i] = SavedProcVector[i];
+    SwappedProcVector[X_CreateWindow] = SavedSwappedCreateWindowProc;
+    SwappedProcVector[X_CreatePixmap] = SavedSwappedCreatePixmapProc;
+    SwappedProcVector[X_FreePixmap] = SavedSwappedFreePixmapProc;
+    SwappedProcVector[X_CopyArea] = SavedSwappedCopyAreaProc;
+    SwappedProcVector[X_CopyPlane] = SavedSwappedCopyPlaneProc;
+    SwappedProcVector[X_ClearArea] = SavedSwappedClearAreaProc;
+    SwappedProcVector[X_SetDashes] = SavedSwappedSetDashesProc;
+    SwappedProcVector[X_SetClipRectangles] = SavedSwappedSetClipRectanglesProc;
+    SwappedProcVector[X_ChangeGC] = SavedSwappedChangeGCProc;
+    SwappedProcVector[X_CopyGC] = SavedSwappedCopyGCProc;
+    SwappedProcVector[X_CreateGC] = SavedSwappedCreateGCProc;
+    SwappedProcVector[X_FreeGC] = SavedSwappedFreeGCProc;
+    SwappedProcVector[X_CirculateWindow] = SavedSwappedCirculateWindowProc;
+    SwappedProcVector[X_GetGeometry] = SavedSwappedGetGeometryProc;
+    SwappedProcVector[X_TranslateCoords] = SavedSwappedTranslateCoordsProc;
+    SwappedProcVector[X_MapWindow] = SavedSwappedMapWindowProc;
+    SwappedProcVector[X_MapSubwindows] = SavedSwappedMapSubwindowsProc;
+    SwappedProcVector[X_UnmapWindow] = SavedSwappedUnmapWindowProc;
+    SwappedProcVector[X_UnmapSubwindows] = SavedSwappedUnmapSubwindowsProc;
+    SwappedProcVector[X_DestroyWindow] = SavedSwappedDestroyWindowProc;
+    SwappedProcVector[X_DestroySubwindows] = SavedSwappedDestroySubwindowsProc;
+    SwappedProcVector[X_ConfigureWindow] = SavedSwappedConfigureWindowProc;
+    SwappedProcVector[X_ChangeSaveSet] = SavedSwappedChangeSaveSetProc;
+    SwappedProcVector[X_ChangeWindowAttributes] =
+        SavedSwappedChangeWindowAttributesProc;
+    SwappedProcVector[X_ReparentWindow] = SavedSwappedReparentWindowProc;
 }
 
 int

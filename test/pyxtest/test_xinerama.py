@@ -2,9 +2,37 @@
 #
 # Tests for XINERAMA (PanoramiX / pseudoramiX) extension.
 
+import struct
+
 import pytest
 from proto import xinerama
-from xclient import Extension, X11Reply
+from proto.x11 import (
+    CopyAreaRequest,
+    CopyPlaneRequest,
+    ClearAreaRequest,
+    ChangeGCRequest,
+    CopyGCRequest,
+    CreateGCRequest,
+    FreeGCRequest,
+    CirculateWindowRequest,
+    CreatePixmapRequest,
+    FreePixmapRequest,
+    PolyFillRectangleRequest,
+    SetClipRectanglesRequest,
+    SetDashesRequest,
+    ChangeSaveSetRequest,
+    ChangeWindowAttributesRequest,
+    ConfigureWindowRequest,
+    GetGeometryRequest,
+    GetImageRequest,
+    CreateWindowRequest,
+    DestroySubwindowsRequest,
+    DestroyWindowRequest,
+    MapWindowRequest,
+    TranslateCoordsRequest,
+    UnmapWindowRequest,
+)
+from xclient import Extension, RawX11Connection, X11Error, X11Reply
 
 
 class TestPseudoramiXGetState:
@@ -97,3 +125,978 @@ class TestPseudoramiXGetScreenSize:
             f"Expected reply from GetScreenSize, got {resp} - "
             "window/screen fields not swapped"
         )
+
+
+class TestPanoramiXChangeWindowAttributes:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_change_window_attributes_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            wid = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=wid,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                ChangeWindowAttributesRequest(window=wid, values={0x0200: 1})
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            response = swapped.recv_response(timeout=5.0)
+
+            assert isinstance(response, X11Reply), (
+                f"ChangeWindowAttributes failed for swapped client: {response}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXMapUnmapWindow:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_map_unmap_window_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            wid = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=wid,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(MapWindowRequest(window=wid))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            response = swapped.recv_response(timeout=5.0)
+            assert isinstance(response, X11Reply), (
+                f"MapWindow failed for swapped client: {response}"
+            )
+
+            swapped.send_request(UnmapWindowRequest(window=wid))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            response = swapped.recv_response(timeout=5.0)
+            assert isinstance(response, X11Reply), (
+                f"UnmapWindow failed for swapped client: {response}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXDestroyWindow:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_destroy_window_and_subwindows_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            parent = native.alloc_id()
+            child = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=parent,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=200,
+                    height=200,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(
+                CreateWindowRequest(
+                    wid=child,
+                    parent=parent,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(DestroySubwindowsRequest(window=parent))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(MapWindowRequest(window=child))
+            native.send_request(bytes((43, 0, 1, 0)))
+            response = native.recv_response(timeout=5.0)
+            assert isinstance(response, X11Error) and response.error_code == 3, (
+                "DestroySubwindows did not remove the child on all screens: "
+                f"{response}"
+            )
+            barrier = native.recv_response(timeout=5.0)
+            assert isinstance(barrier, X11Reply), (
+                "GetInputFocus barrier after MapWindow(child) failed: "
+                f"{barrier}"
+            )
+
+            swapped.send_request(DestroyWindowRequest(window=parent))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(MapWindowRequest(window=parent))
+            native.send_request(bytes((43, 0, 1, 0)))
+            response = native.recv_response(timeout=5.0)
+            assert isinstance(response, X11Error) and response.error_code == 3, (
+                "DestroyWindow did not remove the window on all screens: "
+                f"{response}"
+            )
+            barrier = native.recv_response(timeout=5.0)
+            assert isinstance(barrier, X11Reply), (
+                "GetInputFocus barrier after MapWindow(parent) failed: "
+                f"{barrier}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXChangeSaveSet:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_change_save_set_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            wid = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=wid,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(ChangeSaveSetRequest(window=wid, mode=0))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            swapped.send_request(ChangeSaveSetRequest(window=wid, mode=1))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXConfigureWindow:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_configure_window_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            wid = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=wid,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                ConfigureWindowRequest(
+                    window=wid,
+                    values={0x0001: 50, 0x0002: 60, 0x0004: 120, 0x0008: 130},
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(GetGeometryRequest(drawable=wid))
+            geometry = native.recv_response(timeout=5.0)
+            assert isinstance(geometry, X11Reply)
+            x, y, width, height = struct.unpack_from(
+                f"{native._byte_order}hhHH", geometry.data, 12
+            )
+            assert (x, y, width, height) == (50, 60, 120, 130)
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+
+class TestPanoramiXPixmapRequests:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_create_and_free_pixmap_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            pixmap = swapped.alloc_id()
+            swapped.send_request(
+                CreatePixmapRequest(
+                    pid=pixmap,
+                    drawable=native.root_window,
+                    depth=native.root_depth,
+                    width=32,
+                    height=32,
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(GetGeometryRequest(drawable=pixmap))
+            geometry = native.recv_response(timeout=5.0)
+            assert isinstance(geometry, X11Reply)
+            width, height = struct.unpack_from(
+                f"{native._byte_order}HH", geometry.data, 16
+            )
+            assert (width, height) == (32, 32)
+
+            swapped.send_request(FreePixmapRequest(pixmap=pixmap))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(GetGeometryRequest(drawable=pixmap))
+            response = native.recv_response(timeout=5.0)
+            assert isinstance(response, X11Error) and response.error_code == 9, (
+                f"FreePixmap did not remove the pixmap: {response}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXClearArea:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_clear_area_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            if not native.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+
+            gc = native.alloc_id()
+            native.send_request(
+                CreateGCRequest(
+                    cid=gc,
+                    drawable=native.root_window,
+                    values={1 << 2: 0x00FF0000},
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(
+                struct.pack(
+                    f"{native._byte_order}BBHIIhhHH",
+                    70,
+                    0,
+                    5,
+                    native.root_window,
+                    gc,
+                    40,
+                    20,
+                    30,
+                    10,
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                ClearAreaRequest(
+                    window=native.root_window,
+                    x=40,
+                    y=20,
+                    width=10,
+                    height=10,
+                    exposures=False,
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            def pixel_at(x, y):
+                native.send_request(
+                    struct.pack(
+                        f"{native._byte_order}BBHIhhHHI",
+                        73,
+                        2,
+                        5,
+                        native.root_window,
+                        x,
+                        y,
+                        1,
+                        1,
+                        0xFFFFFFFF,
+                    )
+                )
+                reply = native.recv_response(timeout=5.0)
+                assert isinstance(reply, X11Reply), f"GetImage failed: {reply}"
+                return int.from_bytes(
+                    reply.data[32:36],
+                    byteorder="little" if native._byte_order == "<" else "big",
+                )
+
+            assert pixel_at(40, 20) == 0
+            assert pixel_at(60, 20) == 0x00FF0000
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+class TestPanoramiXCopyAreaCopyPlane:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_copy_area_and_copy_plane_on_second_screen(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            if not native.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+
+            fill_gc = native.alloc_id()
+            copy_gc = native.alloc_id()
+            native.send_request(
+                CreateGCRequest(
+                    cid=fill_gc,
+                    drawable=native.root_window,
+                    values={1 << 2: 1, 1 << 16: 0},
+                )
+            )
+            native.send_request(
+                CreateGCRequest(
+                    cid=copy_gc,
+                    drawable=native.root_window,
+                    values={1 << 2: 0x00FF0000, 1 << 3: 0, 1 << 16: 0},
+                )
+            )
+            native.send_request(
+                PolyFillRectangleRequest(
+                    drawable=native.root_window,
+                    gc=fill_gc,
+                    rectangles=[(10, 20, 20, 20), (10, 60, 20, 20)],
+                )
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                CopyAreaRequest(
+                    src_drawable=native.root_window,
+                    dst_drawable=native.root_window,
+                    gc=copy_gc,
+                    src_x=10,
+                    src_y=20,
+                    dst_x=40,
+                    dst_y=20,
+                    width=20,
+                    height=20,
+                )
+            )
+            swapped.send_request(
+                CopyPlaneRequest(
+                    src_drawable=native.root_window,
+                    dst_drawable=native.root_window,
+                    gc=copy_gc,
+                    src_x=10,
+                    src_y=60,
+                    dst_x=40,
+                    dst_y=60,
+                    width=20,
+                    height=20,
+                    bit_plane=1,
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            # The screens overlap at (0, 0); reverse traversal reads screen 1 here.
+            def pixel_at(x, y):
+                native.send_request(
+                    GetImageRequest(
+                        drawable=native.root_window,
+                        x=x,
+                        y=y,
+                    )
+                )
+                reply = native.recv_response(timeout=5.0)
+                assert isinstance(reply, X11Reply), f"GetImage failed: {reply}"
+                return int.from_bytes(
+                    reply.data[32:36],
+                    byteorder="little" if native._byte_order == "<" else "big",
+                )
+
+            assert pixel_at(40, 20) == 1
+            assert pixel_at(40, 60) == 0x00FF0000
+            assert pixel_at(70, 20) == 0
+            assert pixel_at(70, 60) == 0
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXCreateWindow:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_create_window_swapped_uses_panoramix_resource(self, xvfb):
+        conn = RawX11Connection(xvfb.display_num, swapped=True)
+        try:
+            ext = conn.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            wid = conn.alloc_id()
+            conn.send_request(
+                CreateWindowRequest(
+                    wid=wid,
+                    parent=conn.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=conn.root_depth,
+                    value_mask=0x0200,  # CWOverrideRedirect
+                )
+            )
+            conn.send_request(bytes((43, 0, 0, 1)))  # GetInputFocus syncs CreateWindow
+            sync_reply = conn.recv_response(timeout=5.0)
+            assert isinstance(sync_reply, X11Reply), (
+                f"CreateWindow synchronization failed: {sync_reply}"
+            )
+
+            native = RawX11Connection(xvfb.display_num)
+            try:
+                native.send_request(MapWindowRequest(window=wid))
+                native.send_request(bytes((43, 0, 1, 0)))  # GetInputFocus syncs MapWindow
+                responses = [native.recv_response(timeout=5.0)]
+                responses.extend(native.flush_responses(timeout=0.1))
+            finally:
+                native.close()
+
+            errors = [
+                response for response in responses if isinstance(response, X11Error)
+            ]
+            assert not errors, (
+                "MapWindow could not find the resource created by swapped "
+                f"CreateWindow: {errors}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            conn.close()
+
+
+class TestPanoramiXGCRequests:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_create_and_free_gc_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            gc = swapped.alloc_id()
+            swapped.send_request(
+                CreateGCRequest(cid=gc, drawable=native.root_window)
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(ChangeGCRequest(gc=gc, values={0x0004: 0x123456}))
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped.send_request(FreeGCRequest(gc=gc))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            native.send_request(ChangeGCRequest(gc=gc, values={0x0004: 0x654321}))
+            native.send_request(bytes((43, 0, 1, 0)))
+            response = native.recv_response(timeout=5.0)
+            assert isinstance(response, X11Error) and response.error_code == 13, (
+                f"FreeGC did not remove the GC: {response}"
+            )
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXChangeCopyGC:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_change_copy_gc_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            if not native.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+
+            window = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=window,
+                    parent=native.root_window,
+                    x=10,
+                    y=10,
+                    width=100,
+                    height=100,
+                    depth=native.root_depth,
+                )
+            )
+            native.send_request(MapWindowRequest(window=window))
+
+            pixmap = native.alloc_id()
+            native.send_request(
+                CreatePixmapRequest(
+                    pid=pixmap,
+                    drawable=native.root_window,
+                    depth=1,
+                    width=16,
+                    height=16,
+                )
+            )
+            mask_gc = native.alloc_id()
+            native.send_request(
+                CreateGCRequest(
+                    cid=mask_gc,
+                    drawable=pixmap,
+                    values={0x0004: 1},
+                )
+            )
+
+            def fill_rectangle(drawable, gc, x, y, width, height):
+                request = struct.pack(
+                    f"{native._byte_order}BBHIIhhHH",
+                    70,
+                    0,
+                    5,
+                    drawable,
+                    gc,
+                    x,
+                    y,
+                    width,
+                    height,
+                )
+                native.send_request(request)
+
+            fill_rectangle(pixmap, mask_gc, 0, 0, 16, 16)
+
+            src_gc = native.alloc_id()
+            dst_gc = native.alloc_id()
+            native.send_request(CreateGCRequest(cid=src_gc, drawable=window))
+            native.send_request(CreateGCRequest(cid=dst_gc, drawable=window))
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                ChangeGCRequest(
+                    gc=src_gc,
+                    values={0x0004: 0x00FF0000, 0x00080000: pixmap},
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            swapped.send_request(
+                CopyGCRequest(src_gc=src_gc, dst_gc=dst_gc, mask=0x00080004)
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            fill_rectangle(window, dst_gc, 0, 0, 10, 10)
+            fill_rectangle(window, dst_gc, 20, 0, 10, 10)
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            def pixel_at(x, y):
+                native.send_request(
+                    struct.pack(
+                        f"{native._byte_order}BBHIhhHHI",
+                        73,
+                        2,
+                        5,
+                        window,
+                        x,
+                        y,
+                        1,
+                        1,
+                        0xFFFFFFFF,
+                    )
+                )
+                reply = native.recv_response(timeout=5.0)
+                assert isinstance(reply, X11Reply), f"GetImage failed: {reply}"
+                return int.from_bytes(
+                    reply.data[32:36],
+                    byteorder="little" if native._byte_order == "<" else "big",
+                )
+
+            assert pixel_at(0, 0) == 0x00FF0000
+            assert pixel_at(20, 0) == 0
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+
+class TestPanoramiXSetDashesAndClipRectangles:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_set_dashes_and_clip_rectangles_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            gc = native.alloc_id()
+            native.send_request(
+                CreateGCRequest(cid=gc, drawable=native.root_window)
+            )
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(
+                SetDashesRequest(gc=gc, dash_offset=1, dashes=bytes((4, 3, 2, 1)))
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+
+            swapped.send_request(
+                SetClipRectanglesRequest(
+                    gc=gc,
+                    x_origin=2,
+                    y_origin=3,
+                    ordering=0,
+                    rectangles=[(0, 0, 20, 20), (10, 10, 5, 5)],
+                )
+            )
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()
+
+class TestPanoramiXGeometryAndCirculate:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @pytest.mark.swapped_client
+    def test_geometry_translate_and_circulate_swapped(self, xvfb):
+        native = RawX11Connection(xvfb.display_num)
+        swapped = None
+        try:
+            ext = native.query_extension(Extension.XINERAMA)
+            if not ext:
+                pytest.skip("XINERAMA extension not available")
+
+            parent = native.alloc_id()
+            child = native.alloc_id()
+            native.send_request(
+                CreateWindowRequest(
+                    wid=parent,
+                    parent=native.root_window,
+                    x=10,
+                    y=20,
+                    width=200,
+                    height=200,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(
+                CreateWindowRequest(
+                    wid=child,
+                    parent=parent,
+                    x=5,
+                    y=5,
+                    width=50,
+                    height=50,
+                    depth=native.root_depth,
+                    value_mask=0x0200,
+                )
+            )
+            native.send_request(MapWindowRequest(window=parent))
+            native.send_request(MapWindowRequest(window=child))
+            native.send_request(bytes((43, 0, 1, 0)))
+            assert isinstance(native.recv_response(timeout=5.0), X11Reply)
+
+            swapped = RawX11Connection(xvfb.display_num, swapped=True)
+            swapped.send_request(GetGeometryRequest(drawable=parent))
+            geometry = swapped.recv_response(timeout=5.0)
+            assert isinstance(geometry, X11Reply)
+            _, x, y, width, height, _ = struct.unpack_from(
+                ">IhhHHH", geometry.data, 8
+            )
+            assert (x, y, width, height) == (10, 20, 200, 200)
+
+            swapped.send_request(
+                TranslateCoordsRequest(
+                    src_window=native.root_window,
+                    dst_window=parent,
+                    src_x=20,
+                    src_y=30,
+                )
+            )
+            translated = swapped.recv_response(timeout=5.0)
+            assert isinstance(translated, X11Reply)
+            translated_child, dst_x, dst_y = struct.unpack_from(
+                ">Ihh", translated.data, 8
+            )
+            assert (translated_child, dst_x, dst_y) == (child, 10, 10)
+
+            swapped.send_request(CirculateWindowRequest(window=parent, direction=0))
+            swapped.send_request(bytes((43, 0, 0, 1)))
+            assert isinstance(swapped.recv_response(timeout=5.0), X11Reply)
+            assert xvfb.is_alive, "Server crashed"
+        finally:
+            if swapped:
+                swapped.close()
+            native.close()

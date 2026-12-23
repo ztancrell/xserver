@@ -750,10 +750,8 @@ __glXDisp_QueryVersion(__GLXclientState * cl, GLbyte * pc)
         .minorVersion = SERVER_GLX_MINOR_VERSION
     };
 
-    if (client->swapped) {
-        swapl(&reply.majorVersion);
-        swapl(&reply.minorVersion);
-    }
+    X_REPLY_FIELD_CARD32(majorVersion);
+    X_REPLY_FIELD_CARD32(minorVersion);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -910,10 +908,8 @@ __glXDisp_GetVisualConfigs(__GLXclientState * cl, GLbyte * pc)
         .numProps = GLX_VIS_CONFIG_TOTAL
     };
 
-    if (client->swapped) {
-        swapl(&reply.numVisuals);
-        swapl(&reply.numProps);
-    }
+    X_REPLY_FIELD_CARD32(numVisuals);
+    X_REPLY_FIELD_CARD32(numProps);
 
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 
@@ -1633,9 +1629,7 @@ DoQueryContext(__GLXclientState * cl, GLXContextID gcId)
         .n = (rpcbuf.wpos / sizeof(CARD32)) / 2,
     };
 
-    if (client->swapped) {
-        swapl(&reply.n);
-    }
+    X_REPLY_FIELD_CARD32(n);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf)
 }
@@ -1860,9 +1854,7 @@ DoGetDrawableAttributes(__GLXclientState * cl, XID drawId)
         .numAttribs = num
     };
 
-    if (client->swapped) {
-        swapl(&reply.numAttribs);
-    }
+    X_REPLY_FIELD_CARD32(numAttribs);
 
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
     x_rpcbuf_write_CARD32s(&rpcbuf, attributes, num << 1);
@@ -2313,9 +2305,7 @@ __glXDisp_QueryExtensionsString(__GLXclientState * cl, GLbyte * pc)
         .n = n
     };
 
-    if (client->swapped) {
-        swapl(&reply.n);
-    }
+    X_REPLY_FIELD_CARD32(n);
 
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
 

@@ -70,6 +70,7 @@ from the copyright holders.
  */
 
 #include <ctype.h>
+#include <errno.h>
 #ifdef XTHREADS
 #include <X11/Xthreads.h>
 #endif
@@ -1150,16 +1151,26 @@ static XtransConnInfo _XSERVTransSocketUNIXAccept (
 
 #if XTRANS_SEND_FDS
 
-static void
-appendFd(struct _XtransConnFd **prev, int fd, int do_close)
+#define MAX_FDS 128             /* fds per sendmsg/recvmsg, and queued on receive */
+#define MAX_QUEUED_FDS 4096     /* fds queued for sending per client */
+
+static int
+appendFd(struct _XtransConnFd **prev, int fd, int do_close, unsigned int max)
 {
     struct _XtransConnFd *cf, *new;
+    unsigned int count = 0;
+
+    for (cf = *prev; cf; cf = cf->next)
+        count++;
+    if (count >= max) {
+        errno = EMSGSIZE;
+        return -1;
+    }
 
     new = malloc (sizeof (struct _XtransConnFd));
     if (!new) {
-        /* XXX mark connection as broken */
-        ossock_close(fd);
-        return;
+        errno = ENOMEM;
+        return -1;
     }
     new->next = 0;
     new->fd = fd;
@@ -1167,6 +1178,7 @@ appendFd(struct _XtransConnFd **prev, int fd, int do_close)
     /* search to end of list */
     for (; (cf = *prev); prev = &(cf->next));
     *prev = new;
+    return 0;
 }
 
 static int
@@ -1218,9 +1230,6 @@ nFd(struct _XtransConnFd **prev)
     return n;
 }
 
-#define MAX_FDS		128	/* fds per sendmsg/recvmsg */
-#define MAX_QUEUED_FDS	4096	/* fds queued per client before SendFd fails */
-
 static int _XSERVTransSocketRecvFd (XtransConnInfo ciptr)
 {
     prmsg (2, "SocketRecvFd(%d)\n", ciptr->fd);
@@ -1230,13 +1239,9 @@ static int _XSERVTransSocketRecvFd (XtransConnInfo ciptr)
 static int _XSERVTransSocketSendFd (
     XtransConnInfo ciptr, int fd, int do_close)
 {
-    /* On failure the fd stays the caller's, as WriteFdToClient's callers expect. */
-    if (nFd(&ciptr->send_fds) >= MAX_QUEUED_FDS) {
-        errno = ENOMEM;
-        return -1;
-    }
-    appendFd(&ciptr->send_fds, fd, do_close);
-    return 0;
+    /* On failure the queue is unchanged and the fd stays the caller's, as
+     * WriteFdToClient's callers expect. EMSGSIZE means the queue is full. */
+    return appendFd(&ciptr->send_fds, fd, do_close, MAX_QUEUED_FDS);
 }
 
 static int _XSERVTransSocketRecvFdInvalid(XtransConnInfo ciptr)
@@ -1286,12 +1291,13 @@ static int _XSERVTransSocketRead (
             .msg_iov = &iov,
             .msg_iovlen = 1,
             .msg_control = cmsgbuf.buf,
-            .msg_controllen = CMSG_LEN(MAX_FDS * sizeof(int))
+            .msg_controllen = sizeof(cmsgbuf.buf)
         };
 
         size = recvmsg(ciptr->fd, &msg, 0);
         if (size >= 0) {
             struct cmsghdr *hdr;
+            int fd_error = (msg.msg_flags & MSG_CTRUNC) ? EMSGSIZE : 0;
 
             for (hdr = CMSG_FIRSTHDR(&msg); hdr; hdr = CMSG_NXTHDR(&msg, hdr)) {
                 if (hdr->cmsg_level == SOL_SOCKET && hdr->cmsg_type == SCM_RIGHTS) {
@@ -1299,9 +1305,20 @@ static int _XSERVTransSocketRead (
                     int i;
                     int *fd = (int *) CMSG_DATA(hdr);
 
-                    for (i = 0; i < nfd; i++)
-                        appendFd(&ciptr->recv_fds, fd[i], 0);
+                    for (i = 0; i < nfd; i++) {
+                        if (fd_error || appendFd(&ciptr->recv_fds, fd[i], 0, MAX_FDS) < 0) {
+                            if (!fd_error) {
+                                fd_error = errno;
+                            }
+                            ossock_close(fd[i]);
+                        }
+                    }
                 }
+            }
+
+            if (fd_error) {
+                errno = fd_error;
+                return -1;
             }
         }
         return size;

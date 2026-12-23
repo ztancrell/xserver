@@ -22,6 +22,9 @@
  */
 #include <dix-config.h>
 
+#include "os.h"
+#include "os/xrealloc_priv.h"
+
 #include <stdbool.h>
 #include <X11/Xatom.h>
 
@@ -79,10 +82,12 @@ RRCrtcCreate(ScreenPtr pScreen, void *devPrivate)
     pScrPriv = rrGetScrPriv(pScreen);
 
     /* make space for the crtc pointer */
-    crtcs = reallocarray(pScrPriv->crtcs,
-            pScrPriv->numCrtcs + 1, sizeof(RRCrtcPtr));
-    if (!crtcs)
+    xrealloc_result result =
+        xreallocarrayzero(pScrPriv->crtcs, pScrPriv->numCrtcs,
+                          pScrPriv->numCrtcs + 1, sizeof(RRCrtcPtr));
+    if (!result.success)
         return NULL;
+    crtcs = result.ptr;
     pScrPriv->crtcs = crtcs;
 
     crtc = calloc(1, sizeof(RRCrtcRec));
@@ -181,13 +186,12 @@ RRCrtcNotify(RRCrtcPtr crtc,
         RROutputPtr *newoutputs;
 
         if (numOutputs) {
-            if (crtc->numOutputs)
-                newoutputs = reallocarray(crtc->outputs,
-                                          numOutputs, sizeof(RROutputPtr));
-            else
-                newoutputs = calloc(numOutputs, sizeof(RROutputPtr));
-            if (!newoutputs)
+            xrealloc_result result =
+                xreallocarrayzero(crtc->outputs, crtc->numOutputs,
+                                  numOutputs, sizeof(RROutputPtr));
+            if (!result.success)
                 return FALSE;
+            newoutputs = result.ptr;
         }
         else {
             free(crtc->outputs);
@@ -808,6 +812,12 @@ RRCrtcSet(RRCrtcPtr crtc,
                 ret = rrSetupPixmapSharing(crtc, width, height,
                                            x, y, rotation, sync,
                                            numOutputs, outputs);
+                if (!ret) {
+                    /* The old scanout pixmap is already detached */
+                    if (crtc->mode)
+                        RRCrtcSet(crtc, NULL, 0, 0, RR_Rotate_0, 0, NULL);
+                    return FALSE;
+                }
             }
         }
         if (pScrPriv->rrCrtcSet) {
@@ -1221,18 +1231,16 @@ ProcRRGetCrtcInfo(ClientPtr client)
     if (pScrPriv->rrCrtcGet)
         pScrPriv->rrCrtcGet(pScreen, crtc, &reply);
 
-    if (client->swapped) {
-        swapl(&reply.timestamp);
-        swaps(&reply.x);
-        swaps(&reply.y);
-        swaps(&reply.width);
-        swaps(&reply.height);
-        swapl(&reply.mode);
-        swaps(&reply.rotation);
-        swaps(&reply.rotations);
-        swaps(&reply.nOutput);
-        swaps(&reply.nPossibleOutput);
-    }
+    X_REPLY_FIELD_CARD32(timestamp);
+    X_REPLY_FIELD_CARD16(x);
+    X_REPLY_FIELD_CARD16(y);
+    X_REPLY_FIELD_CARD16(width);
+    X_REPLY_FIELD_CARD16(height);
+    X_REPLY_FIELD_CARD32(mode);
+    X_REPLY_FIELD_CARD16(rotation);
+    X_REPLY_FIELD_CARD16(rotations);
+    X_REPLY_FIELD_CARD16(nOutput);
+    X_REPLY_FIELD_CARD16(nPossibleOutput);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -1447,9 +1455,7 @@ ProcRRSetCrtcConfig(ClientPtr client)
         .newTimestamp = pScrPriv->lastSetTime.milliseconds
     };
 
-    if (client->swapped) {
-        swapl(&reply.newTimestamp);
-    }
+    X_REPLY_FIELD_CARD32(newTimestamp);
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
@@ -1502,21 +1508,19 @@ ProcRRGetPanning(ClientPtr client)
         reply.border_bottom = border[3];
     }
 
-    if (client->swapped) {
-        swapl(&reply.timestamp);
-        swaps(&reply.left);
-        swaps(&reply.top);
-        swaps(&reply.width);
-        swaps(&reply.height);
-        swaps(&reply.track_left);
-        swaps(&reply.track_top);
-        swaps(&reply.track_width);
-        swaps(&reply.track_height);
-        swaps(&reply.border_left);
-        swaps(&reply.border_top);
-        swaps(&reply.border_right);
-        swaps(&reply.border_bottom);
-    }
+    X_REPLY_FIELD_CARD32(timestamp);
+    X_REPLY_FIELD_CARD16(left);
+    X_REPLY_FIELD_CARD16(top);
+    X_REPLY_FIELD_CARD16(width);
+    X_REPLY_FIELD_CARD16(height);
+    X_REPLY_FIELD_CARD16(track_left);
+    X_REPLY_FIELD_CARD16(track_top);
+    X_REPLY_FIELD_CARD16(track_width);
+    X_REPLY_FIELD_CARD16(track_height);
+    X_REPLY_FIELD_CARD16(border_left);
+    X_REPLY_FIELD_CARD16(border_top);
+    X_REPLY_FIELD_CARD16(border_right);
+    X_REPLY_FIELD_CARD16(border_bottom);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -1600,9 +1604,7 @@ sendReply: ;
         .newTimestamp = pScrPriv->lastSetTime.milliseconds
     };
 
-    if (client->swapped) {
-        swapl(&reply.newTimestamp);
-    }
+    X_REPLY_FIELD_CARD32(newTimestamp);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -1626,9 +1628,7 @@ ProcRRGetCrtcGammaSize(ClientPtr client)
     xRRGetCrtcGammaSizeReply reply = {
         .size = crtc->gammaSize
     };
-    if (client->swapped) {
-        swaps(&reply.size);
-    }
+    X_REPLY_FIELD_CARD16(size);
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
 
@@ -1658,9 +1658,7 @@ ProcRRGetCrtcGamma(ClientPtr client)
         .size = crtc->gammaSize
     };
 
-    if (client->swapped) {
-        swaps(&reply.size);
-    }
+    X_REPLY_FIELD_CARD16(size);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
@@ -1793,14 +1791,28 @@ ProcRRGetCrtcTransform(ClientPtr client)
         x_rpcbuf_write_CARD32s(&rpcbuf, (CARD32*)current->params, current->nparams);
     }
 
-    if (client->swapped) {
-        SwapLongs((CARD32 *) &reply.pendingTransform, bytes_to_int32(sizeof(xRenderTransform)));
-        SwapLongs((CARD32 *) &reply.currentTransform, bytes_to_int32(sizeof(xRenderTransform)));
-        swaps(&reply.pendingNbytesFilter);
-        swaps(&reply.currentNbytesFilter);
-        swaps(&reply.pendingNparamsFilter);
-        swaps(&reply.currentNparamsFilter);
-    }
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix11);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix12);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix13);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix21);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix22);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix23);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix31);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix32);
+    X_REPLY_FIELD_CARD32(pendingTransform.matrix33);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix11);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix12);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix13);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix21);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix22);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix23);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix31);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix32);
+    X_REPLY_FIELD_CARD32(currentTransform.matrix33);
+    X_REPLY_FIELD_CARD16(pendingNbytesFilter);
+    X_REPLY_FIELD_CARD16(currentNbytesFilter);
+    X_REPLY_FIELD_CARD16(pendingNparamsFilter);
+    X_REPLY_FIELD_CARD16(currentNparamsFilter);
 
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, rpcbuf);
 }
