@@ -297,6 +297,7 @@ class AddGlyphsRequest:
     Each glyph is described by a (glyph_id, glyph_info, data) tuple.
     glyph_info is an xGlyphInfo: (width, height, x, y, x_off, y_off).
     data is the raw pixel data for that glyph.
+    nglyphs overrides the glyph count sent, to build malformed requests.
     """
 
     opcode: int
@@ -304,9 +305,10 @@ class AddGlyphsRequest:
     glyphs: list[tuple[int, tuple[int, int, int, int, int, int], bytes]] = field(
         default_factory=list
     )
+    nglyphs: int | None = None
 
     def to_bytes(self, byte_order: str = "<") -> bytes:
-        nglyphs = len(self.glyphs)
+        nglyphs = self.nglyphs if self.nglyphs is not None else len(self.glyphs)
 
         # glyph IDs (CARD32 each)
         ids_data = b""

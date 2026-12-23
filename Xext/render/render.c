@@ -790,16 +790,16 @@ ProcRenderAddGlyphs(ClientPtr client)
     X_REQUEST_FIELD_CARD32(glyphset);
     X_REQUEST_FIELD_CARD32(nglyphs);
 
+    /* The request must hold an id and an info for each glyph. Check it before
+     * anything is swapped or allocated by nglyphs. */
+    if (stuff->nglyphs >
+        (((size_t) client->req_len << 2) - sizeof(xRenderAddGlyphsReq)) /
+        (sizeof(CARD32) + sizeof(xGlyphInfo)))
+        return BadLength;
+
     if (client->swapped) {
-        if (stuff->nglyphs & 0xe0000000)
-            return BadLength;
-        void *end = (CARD8 *) stuff + (client->req_len << 2);
         CARD32 *gids = (CARD32 *) (stuff + 1);
         xGlyphInfo *gi = (xGlyphInfo *) (gids + stuff->nglyphs);
-        if ((char *) end - (char *) (gids + stuff->nglyphs) < 0)
-            return BadLength;
-        if ((char *) end - (char *) (gi + stuff->nglyphs) < 0)
-            return BadLength;
         for (int i = 0; i < stuff->nglyphs; i++) {
             swapl(&gids[i]);
             swaps(&gi[i].width);
@@ -858,15 +858,6 @@ ProcRenderAddGlyphs(ClientPtr client)
     gi = (xGlyphInfo *) (gids + nglyphs);
     bits = (CARD8 *) (gi + nglyphs);
     remain -= (sizeof(CARD32) + sizeof(xGlyphInfo)) * nglyphs;
-
-    /* protect against bad nglyphs */
-    if (gi < ((xGlyphInfo *) stuff) ||
-        gi > ((xGlyphInfo *) ((CARD32 *) stuff + client->req_len)) ||
-        bits < ((CARD8 *) stuff) ||
-        bits > ((CARD8 *) ((CARD32 *) stuff + client->req_len))) {
-        err = BadLength;
-        goto bail;
-    }
 
     for (i = 0; i < nglyphs; i++) {
         size_t padded_width;

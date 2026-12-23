@@ -5,7 +5,7 @@
 import time
 
 import pytest
-from proto import render
+from proto import render, x11
 from xclient import Extension, RawX11Connection, X11Error, X11Reply
 
 
@@ -64,6 +64,42 @@ def _find_a8_format(conn, opcode, byte_order="<"):
 
 class TestRenderGlyphs:
     """Tests for Render glyph vulnerabilities."""
+
+    @pytest.mark.parametrize("client", ["render_xclient", "render_xclient_swapped"])
+    @pytest.mark.parametrize(
+        "sent, nglyphs",
+        [(0, 1), (0, 100_000_000), (0, 0xFFFFFFFF), (65, 66), (65, 0x10000041)],
+    )
+    def test_add_glyphs_short_request(self, xserver, request, client, sent, nglyphs):
+        """
+        AddGlyphs allocated and walked an array sized by the client's nglyphs
+        before it compared nglyphs with the request length: 12 bytes made the
+        server map up to 4 GB. The length is checked first now.
+        """
+        conn, opcode = request.getfixturevalue(client)
+        a8 = _find_a8_format(conn, opcode, conn._byte_order)
+        glyph_set = conn.alloc_id()
+        conn.send_request(render.CreateGlyphSetRequest(opcode, glyph_set, a8))
+        glyphs = [(i, (0, 0, 0, 0, 0, 0), b"") for i in range(sent)]
+
+        def peak_kb():
+            with open(f"/proc/{xserver._process.pid}/status") as status:
+                return next(
+                    int(line.split()[1]) for line in status if line.startswith("VmPeak")
+                )
+
+        before = peak_kb()
+        conn.send_request(render.AddGlyphsRequest(opcode, glyph_set, glyphs, nglyphs))
+        resp = conn.recv_response(timeout=30.0)
+        assert isinstance(resp, X11Error), f"Expected an error, got {resp}"
+        assert resp.error_code == x11.BadLength, f"Expected BadLength, got {resp}"
+        assert peak_kb() - before < 100_000, "Server allocated for the bogus nglyphs"
+
+        # A complete request still works
+        if sent:
+            conn.send_request(render.AddGlyphsRequest(opcode, glyph_set, glyphs))
+            assert not conn.flush_responses(timeout=0.5)
+        assert xserver.is_alive, "Server crashed"
 
     def test_duplicate_glyphs_use_after_free(self, xserver, render_xclient):
         """
