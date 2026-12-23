@@ -21,6 +21,7 @@
  */
 #include <dix-config.h>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "dix/dix_priv.h"
@@ -297,13 +298,20 @@ proc_dri3_fd_from_fence(ClientPtr client)
     if (status != Success)
         return status;
 
-    int fd = SyncFDFromFence(client, drawable, fence);
-    if (fd < 0)
+    int fence_fd = SyncFDFromFence(client, drawable, fence);
+    if (fence_fd < 0)
         return BadMatch;
 
-    /* the fence owns fd and closes it when destroyed */
-    if (WriteFdToClient(client, fd, FALSE) < 0)
+    /* The fence closes its fd when destroyed, which can happen before the
+     * reply is sent, so queue a copy. */
+    int fd = fcntl(fence_fd, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0)
         return BadAlloc;
+
+    if (WriteFdToClient(client, fd, TRUE) < 0) {
+        close(fd);
+        return BadAlloc;
+    }
 
     return X_SEND_REPLY_SIMPLE(client, reply);
 }
