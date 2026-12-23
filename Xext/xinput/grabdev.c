@@ -95,6 +95,11 @@ ProcXGrabDevice(ClientPtr client)
     if (rc != Success)
         return rc;
 
+    if (!dev->enabled) {
+        reply.status = AlreadyGrabbed;
+        return X_SEND_REPLY_SIMPLE(client, reply);
+    }
+
     if ((rc = CreateMaskFromList(client, (XEventClass *) &stuff[1],
                                  stuff->event_count, tmp, dev,
                                  X_GrabDevice)) != Success)

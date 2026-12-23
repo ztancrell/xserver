@@ -170,7 +170,8 @@ ProcXChangeDeviceControl(ClientPtr client)
             goto out;
         }
 
-        int status = (IsXTestDevice(dev, NULL) ?
+        /* Masters are always enabled, see DeviceSetProperty() */
+        int status = (InputDevIsMaster(dev) || IsXTestDevice(dev, NULL) ?
                       (!Success) : ChangeDeviceControl(client, dev, (xDeviceCtl *) e));
 
         if (status == Success) {

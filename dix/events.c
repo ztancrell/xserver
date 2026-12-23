@@ -1310,7 +1310,7 @@ FreezeThaw(DeviceIntPtr dev, Bool frozen)
  * the events from. If it is found, it checks for passive grabs one down from
  * the window or delivers the events.
  */
-static void
+void
 ComputeFreezes(void)
 {
     DeviceIntPtr replayDev = syncEvents.replayDev;
@@ -1885,8 +1885,11 @@ AllowSome(ClientPtr client, TimeStamp time, DeviceIntPtr thisDev, int newState)
         if (thisGrabbed && grabinfo->sync.state == GRAB_STATE_FROZEN_WITH_EVENT) {
             if (thisSynced)
                 grabinfo->sync.other = NullGrab;
-            syncEvents.replayDev = thisDev;
-            syncEvents.replayWin = grabinfo->grab->window;
+            /* a disabled device has no sprite to replay the event with */
+            if (thisDev->enabled) {
+                syncEvents.replayDev = thisDev;
+                syncEvents.replayWin = grabinfo->grab->window;
+            }
             (*grabinfo->DeactivateGrab) (thisDev);
             syncEvents.replayDev = (DeviceIntPtr) NULL;
         }
@@ -1989,6 +1992,14 @@ ReleaseActiveGrabs(ClientPtr client)
     do {
         done = TRUE;
         for (DeviceIntPtr dev = inputInfo.devices; dev; dev = dev->next) {
+            if (dev->deviceGrab.grab &&
+                SameClient(dev->deviceGrab.grab, client)) {
+                (*dev->deviceGrab.DeactivateGrab) (dev);
+                done = FALSE;
+            }
+        }
+        /* a slave keeps its grab while disabled */
+        for (DeviceIntPtr dev = inputInfo.off_devices; dev; dev = dev->next) {
             if (dev->deviceGrab.grab &&
                 SameClient(dev->deviceGrab.grab, client)) {
                 (*dev->deviceGrab.DeactivateGrab) (dev);

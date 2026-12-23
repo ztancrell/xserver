@@ -63,6 +63,7 @@ SOFTWARE.
 #include "inputstr.h"           /* DeviceIntPtr      */
 #include "windowstr.h"          /* Window            */
 #include "extnsionst.h"         /* EventSwapPtr      */
+#include "exglobals.h"
 #include "grabdev.h"
 
 extern int lastEvent;           /* Defined in extension.c */
@@ -118,6 +119,10 @@ ProcXSendExtensionEvent(ClientPtr client)
     ret = dixLookupDevice(&dev, stuff->deviceid, client, DixWriteAccess);
     if (ret != Success)
         return ret;
+
+    /* SendEvent() needs the sprite */
+    if (!dev->enabled)
+        return BadDevice;
 
     if (stuff->num_events == 0)
         return ret;

@@ -6,6 +6,10 @@ import struct
 from dataclasses import dataclass
 
 # XI (v1) minor opcodes
+XGrabDevice = 13
+XUngrabDevice = 14
+XQueryDeviceState = 30
+XSendExtensionEvent = 31
 XChangeDeviceControl = 35
 XChangeDeviceProperty = 37
 XGetDeviceProperty = 39
@@ -16,6 +20,11 @@ XIChangeHierarchy = 43
 XISetClientPointer = 44
 XIQueryVersion = 47
 XIQueryDevice = 48
+XISetFocus = 49
+XIGetFocus = 50
+XIGrabDevice = 51
+XIUngrabDevice = 52
+XIAllowEvents = 53
 XIPassiveGrabDevice = 54
 XIPassiveUngrabDevice = 55
 XIChangeProperty = 57
@@ -42,6 +51,21 @@ XIAnyModifier = 1 << 31
 # Grab status codes (returned as X11 error codes when used as
 # ProcXIPassiveGrabDevice return values)
 XIAlreadyGrabbed = 1
+
+# XIChangeHierarchy change types and XIRemoveMaster return modes
+XIRemoveMaster = 2
+XIAttachSlave = 3
+XIAttachToMaster = 1
+XIFloating = 2
+
+# Device uses in an XIQueryDevice reply
+XIMasterPointer = 1
+XIMasterKeyboard = 2
+
+# XIAllowEvents modes
+XIAsyncDevice = 0
+XISyncDevice = 1
+XIReplayDevice = 2
 
 # Property modes
 PropModeReplace = 0
@@ -103,6 +127,230 @@ class XIAddMasterRequest:
             self.send_core,
             self.enable,
         ) + self.name + b"\0" * pad
+
+
+@dataclass
+class XIRemoveMasterRequest:
+    """XIChangeHierarchy request with a single XIRemoveMaster change."""
+
+    opcode: int
+    deviceid: int
+    return_mode: int = XIFloating
+    return_pointer: int = 0
+    return_keyboard: int = 0
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH B3x HHHBxHH",
+            self.opcode,
+            XIChangeHierarchy,
+            5,
+            1,  # num_changes
+            XIRemoveMaster,
+            3,
+            self.deviceid,
+            self.return_mode,
+            self.return_pointer,
+            self.return_keyboard,
+        )
+
+
+@dataclass
+class XIAttachSlaveRequest:
+    """XIChangeHierarchy request with a single XIAttachSlave change."""
+
+    opcode: int
+    deviceid: int
+    new_master: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH B3x HHHH",
+            self.opcode,
+            XIChangeHierarchy,
+            4,
+            1,  # num_changes
+            XIAttachSlave,
+            2,
+            self.deviceid,
+            self.new_master,
+        )
+
+
+@dataclass
+class XISetFocusRequest:
+    """XISetFocus request."""
+
+    opcode: int
+    deviceid: int
+    focus: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH IIH2x",
+            self.opcode,
+            XISetFocus,
+            4,
+            self.focus,
+            0,  # time = CurrentTime
+            self.deviceid,
+        )
+
+
+@dataclass
+class XIGetFocusRequest:
+    """XIGetFocus request."""
+
+    opcode: int
+    deviceid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH H2x", self.opcode, XIGetFocus, 2, self.deviceid
+        )
+
+
+@dataclass
+class XIGrabDeviceRequest:
+    """XIGrabDevice request."""
+
+    opcode: int
+    deviceid: int
+    grab_window: int
+    grab_mode: int = XIGrabModeAsync
+    paired_device_mode: int = XIGrabModeAsync
+    mask: int = 0
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH III HBBBxH I",
+            self.opcode,
+            XIGrabDevice,
+            7,
+            self.grab_window,
+            0,  # time = CurrentTime
+            0,  # cursor = None
+            self.deviceid,
+            self.grab_mode,
+            self.paired_device_mode,
+            0,  # owner_events
+            1,  # mask_len
+            self.mask,
+        )
+
+
+@dataclass
+class XGrabDeviceRequest:
+    """XI 1.x GrabDevice request with no event classes."""
+
+    opcode: int
+    deviceid: int
+    grab_window: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH II HBB BBxx",
+            self.opcode,
+            XGrabDevice,
+            5,
+            self.grab_window,
+            0,  # time = CurrentTime
+            0,  # event_count
+            XIGrabModeAsync,  # this_device_mode
+            XIGrabModeAsync,  # other_devices_mode
+            0,  # owner_events
+            self.deviceid,
+        )
+
+
+@dataclass
+class XUngrabDeviceRequest:
+    """XI 1.x UngrabDevice request."""
+
+    opcode: int
+    deviceid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I B3x", self.opcode, XUngrabDevice, 3, 0, self.deviceid
+        )
+
+
+@dataclass
+class XQueryDeviceStateRequest:
+    """XI 1.x QueryDeviceState request."""
+
+    opcode: int
+    deviceid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH B3x", self.opcode, XQueryDeviceState, 2, self.deviceid
+        )
+
+
+@dataclass
+class XSendExtensionEventRequest:
+    """XI 1.x SendExtensionEvent request with one event and no classes."""
+
+    opcode: int
+    deviceid: int
+    destination: int
+    event_type: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH I BBH B3x B31x",
+            self.opcode,
+            XSendExtensionEvent,
+            12,
+            self.destination,
+            self.deviceid,
+            0,  # propagate
+            0,  # count
+            1,  # num_events
+            self.event_type,
+        )
+
+
+@dataclass
+class XIUngrabDeviceRequest:
+    """XIUngrabDevice request."""
+
+    opcode: int
+    deviceid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH IH2x",
+            self.opcode,
+            XIUngrabDevice,
+            3,
+            0,  # time = CurrentTime
+            self.deviceid,
+        )
+
+
+@dataclass
+class XIAllowEventsRequest:
+    """XIAllowEvents request (XI 2.2 layout)."""
+
+    opcode: int
+    deviceid: int
+    mode: int = XIAsyncDevice
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBH IHBx II",
+            self.opcode,
+            XIAllowEvents,
+            5,
+            0,  # time = CurrentTime
+            self.deviceid,
+            self.mode,
+            0,  # touchid
+            0,  # grab_window
+        )
 
 
 @dataclass

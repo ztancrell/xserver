@@ -591,7 +591,8 @@ void
 DoEnterLeaveEvents(DeviceIntPtr pDev,
                    int sourceid, WindowPtr fromWin, WindowPtr toWin, int mode)
 {
-    if (!IsPointerDevice(pDev))
+    /* a disabled device has no sprite */
+    if (!IsPointerDevice(pDev) || !pDev->enabled)
         return;
 
     if (fromWin == toWin)
@@ -1552,7 +1553,8 @@ DeviceFocusEvents(DeviceIntPtr dev, WindowPtr from, WindowPtr to, int mode)
 void
 DoFocusEvents(DeviceIntPtr pDev, WindowPtr from, WindowPtr to, int mode)
 {
-    if (!IsKeyboardDevice(pDev))
+    /* a disabled device has no sprite */
+    if (!IsKeyboardDevice(pDev) || !pDev->enabled)
         return;
 
     if (from == to && mode != NotifyGrab && mode != NotifyUngrab)

@@ -138,6 +138,10 @@ add_master(ClientPtr client, xXIAddMasterInfo * c, int flags[MAXDEVICES])
     char *name;
     int rc;
 
+    /* Masters are always enabled, see DeviceSetProperty() */
+    if (!c->enable)
+        return BadAccess;
+
     name = calloc(c->name_len + 1, sizeof(char));
     if (name == NULL) {
         rc = BadAlloc;

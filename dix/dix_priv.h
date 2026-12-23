@@ -156,6 +156,11 @@ void EnqueueEvent(InternalEvent *ev, DeviceIntPtr device);
 
 void PlayReleasedEvents(void);
 
+/*
+ * @brief recompute which devices are frozen, and replay the events of the rest
+ */
+void ComputeFreezes(void);
+
 void ActivatePointerGrab(DeviceIntPtr mouse,
                          GrabPtr grab,
                          TimeStamp time,

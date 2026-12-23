@@ -6,7 +6,7 @@ import struct
 
 import pytest
 from proto import x11, xi
-from xclient import Extension, X11Error, X11Reply
+from xclient import Extension, RawX11Connection, X11Error, X11Reply
 
 
 @pytest.fixture
@@ -454,34 +454,6 @@ class TestXIChangeCursor:
         )
 
 
-class TestXIDisabledMasterShutdown:
-    """Regression test for shutdown with a master added with enable=0."""
-
-    @pytest.mark.asan
-    def test_shutdown_with_disabled_master(self, xserver, xi_xclient):
-        """
-        A master added with enable=0 is never paired, so its XTest slave
-        looked floating at shutdown and kept a pointer to the freed master.
-        """
-        opcode = xi_xclient.query_extension(Extension.XI).opcode
-        xi_xclient.send_request(
-            xi.XIAddMasterRequest(opcode=opcode, name=b"disabled", enable=0)
-        )
-        # XIChangeHierarchy has no reply, sync with a round trip
-        xi_xclient.send_request(xi.XIQueryVersionRequest(opcode=opcode))
-        resp = xi_xclient.recv_response(timeout=5.0)
-        assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
-        assert xserver.is_alive, "Server crashed"
-
-        # Shut down with SIGTERM but keep stderr open for the ASAN check;
-        # stop() would close it.
-        # Without the fix: heap-use-after-free in CloseDownDevices
-        xserver._process.terminate()
-        xserver._process.wait(timeout=10)
-        errors = xserver.get_asan_errors()
-        assert not errors, "\n\n".join(str(e) for e in errors)
-
-
 class TestXIDevicePropertyNotifySwap:
     """Regression test for a missing byte-swap handler for
     DevicePropertyNotify events."""
@@ -560,14 +532,13 @@ class TestXIDevicePropertyNotifySwap:
         assert atom == prop, "DevicePropertyNotify atom not byte-swapped"
 
 
-class TestXIDisabledClientPointer:
-    """Regression test for disabling a master that is a client pointer."""
+class TestXIRemovedClientPointer:
+    """Regression test for removing a master that is a client pointer."""
 
-    def test_disable_client_pointer_master(self, xserver, xi_xclient):
+    def test_remove_client_pointer_master(self, xserver, xi_xclient):
         """
-        Disabling a master through its "Device Enabled" property frees its
-        sprite. A client that had it as client pointer kept it, so core
-        pointer requests read the freed (NULL) sprite.
+        Removing a master frees its sprite. A client that had it as client
+        pointer must get another one for its core pointer requests.
         """
         opcode = xi_xclient.query_extension(Extension.XI).opcode
         xi_xclient.send_request(xi.XIAddMasterRequest(opcode=opcode, name=b"cptr"))
@@ -590,24 +561,546 @@ class TestXIDisabledClientPointer:
         xi_xclient.send_request(
             xi.XISetClientPointerRequest(opcode=opcode, deviceid=master)
         )
-        enabled = xi_xclient.intern_atom("Device Enabled")
-        integer = xi_xclient.intern_atom("INTEGER")
-        xi_xclient.send_request(
-            xi.XIChangePropertyRequest(
-                opcode=opcode,
-                deviceid=master,
-                property_atom=enabled,
-                type_atom=integer,
-                format=8,
-                data=b"\x00",
-            )
-        )
+        xi_xclient.send_request(xi.XIRemoveMasterRequest(opcode, master))
 
         # Core QueryPointer uses the client pointer
-        # Without the fix: SIGSEGV on the NULL sprite in ProcQueryPointer
         xi_xclient.send_request(
             struct.pack("<BxHI", 38, 2, xi_xclient.root_window)
         )
         resp = xi_xclient.recv_response(timeout=5.0)
         assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
         assert xserver.is_alive, "Server crashed"
+
+
+class DeviceHelpers:
+    @staticmethod
+    def reply(conn):
+        """Return the next reply or error, and skip core events."""
+        resp = conn.recv_response(timeout=5.0)
+        while isinstance(resp, X11Reply) and resp.data[0] != 1:
+            resp = conn.recv_response(timeout=5.0)
+        return resp
+
+    def devices(self, conn, opcode):
+        """Return {name: (id, use, attachment, enabled)} for every device."""
+        conn.send_request(
+            xi.XIQueryDeviceRequest(opcode=opcode, deviceid=xi.XIAllDevices)
+        )
+        resp = self.reply(conn)
+        assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+        found = {}
+        offset = 32
+        for _ in range(struct.unpack_from("<H", resp.data, 8)[0]):
+            deviceid, use, attachment, num_classes, name_len, enabled = (
+                struct.unpack_from("<HHHHHB", resp.data, offset)
+            )
+            offset += 12
+            name = resp.data[offset : offset + name_len].decode()
+            found[name] = (deviceid, use, attachment, bool(enabled))
+            offset += (name_len + 3) & ~3
+            for _ in range(num_classes):
+                offset += 4 * struct.unpack_from("<H", resp.data, offset + 2)[0]
+        return found
+
+    def add_master(self, conn, opcode, name):
+        """Add a master pair and return its (pointer id, keyboard id)."""
+        conn.send_request(xi.XIAddMasterRequest(opcode=opcode, name=name.encode()))
+        found = self.devices(conn, opcode)
+        return found[f"{name} pointer"][0], found[f"{name} keyboard"][0]
+
+    @staticmethod
+    def set_enabled(conn, opcode, deviceid, enabled):
+        conn.send_request(
+            xi.XIChangePropertyRequest(
+                opcode=opcode,
+                deviceid=deviceid,
+                property_atom=conn.intern_atom("Device Enabled"),
+                type_atom=conn.intern_atom("INTEGER"),
+                format=8,
+                data=bytes([enabled]),
+            )
+        )
+
+    def assert_error(self, conn, error, what):
+        resp = self.reply(conn)
+        assert isinstance(resp, X11Error), f"{what}: expected an error, got {resp}"
+        assert resp.error_code == error, f"{what}: expected {error}, got {resp}"
+
+    @staticmethod
+    def connect(xserver):
+        """Return a second client with XI2 initialized."""
+        conn = RawX11Connection(xserver.display_num)
+        opcode = conn.query_extension(Extension.XI).opcode
+        conn.send_request(xi.XIQueryVersionRequest(opcode=opcode))
+        conn.recv_response(timeout=5.0)
+        return conn
+
+    def grab(self, conn, opcode, deviceid, window=None, mode=1, paired=1, mask=0):
+        """Grab a device with XI2 and return the status, 0 is success."""
+        conn.send_request(
+            xi.XIGrabDeviceRequest(
+                opcode, deviceid, window or conn.root_window, mode, paired, mask
+            )
+        )
+        resp = self.reply(conn)
+        assert isinstance(resp, X11Reply), f"Expected a grab reply, got {resp}"
+        return resp.data[8]
+
+    @staticmethod
+    def fake_input(conn, deviceid, event, detail):
+        """
+        Send an event from a slave device through XTEST. event counts from
+        DeviceKeyPress: 0 and 1 for a key, 2 and 3 for a button.
+        """
+        first_event = conn.query_extension(Extension.XI).first_event
+        conn.send_request(
+            struct.pack(
+                "<BBH BBxx II 8x hh 7x B",
+                conn.query_extension("XTEST").opcode,
+                2,  # FakeInput
+                9,
+                first_event + 1 + event,
+                detail,
+                0,  # time
+                0,  # root
+                0,  # rootX
+                0,  # rootY
+                deviceid,
+            )
+        )
+
+    def key_is_down(self, conn, opcode, deviceid, key):
+        conn.send_request(xi.XQueryDeviceStateRequest(opcode, deviceid))
+        # The first key from another slave sends MappingNotify to all clients
+        resp = self.reply(conn)
+        assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+        assert resp.data[32] == 0, "First class is not the key class"
+        return bool(resp.data[36 + key // 8] & 1 << key % 8)
+
+    def mapped_window(self, conn):
+        window = conn.create_window()
+        conn.send_request(x11.MapWindowRequest(window))
+        return window
+
+    def stop_clean(self, xserver):
+        """Stop the server and check for ASAN errors, also during shutdown."""
+        # stop() would close stderr, which the check needs
+        xserver._process.terminate()
+        xserver._process.wait(timeout=10)
+        errors = xserver.get_asan_errors()
+        assert not errors, "\n\n".join(str(e) for e in errors)
+
+
+class TestXIMaster(DeviceHelpers):
+    """A master is enabled from the time it is added until it is removed."""
+
+    def assert_works(self, conn, opcode, name):
+        """The pair is enabled, free, not frozen, and gets key events."""
+        found = self.devices(conn, opcode)
+        (ptr, *ptr_info), (kbd, *kbd_info) = (
+            found[f"{name} {half}"] for half in ("pointer", "keyboard")
+        )
+        assert ptr_info == [xi.XIMasterPointer, kbd, True]
+        assert kbd_info == [xi.XIMasterKeyboard, ptr, True]
+        for dev in (ptr, kbd):
+            assert self.grab(conn, opcode, dev) == 0
+            conn.send_request(xi.XIUngrabDeviceRequest(opcode, dev))
+        xtest = found[f"{name} XTEST keyboard"][0]
+        self.fake_input(conn, xtest, 0, 38)
+        assert self.key_is_down(conn, opcode, kbd, 38), "No key press"
+        self.fake_input(conn, xtest, 1, 38)
+        assert not self.key_is_down(conn, opcode, kbd, 38), "No key release"
+
+    @pytest.mark.asan
+    def test_add_disabled_refused(self, xserver, xi_xclient):
+        """The XTest slaves of such a master also broke the shutdown."""
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        before = self.devices(xi_xclient, opcode)
+        xi_xclient.send_request(
+            xi.XIAddMasterRequest(opcode=opcode, name=b"off", enable=0)
+        )
+        self.assert_error(xi_xclient, x11.BadAccess, "add disabled")
+        assert self.devices(xi_xclient, opcode) == before
+        self.add_master(xi_xclient, opcode, "on")
+        self.assert_works(xi_xclient, opcode, "on")
+        self.stop_clean(xserver)
+
+    @pytest.mark.parametrize("how", ["property", "XI1 control"])
+    @pytest.mark.parametrize("half", ["pointer", "keyboard"])
+    @pytest.mark.parametrize("name", ["m", "Virtual core"])
+    def test_disable_refused(self, xserver, xi_xclient, name, half, how):
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        self.add_master(xi_xclient, opcode, "m")
+        before = self.devices(xi_xclient, opcode)
+        dev = before[f"{name} {half}"][0]
+        if how == "property":
+            self.set_enabled(xi_xclient, opcode, dev, False)
+            error = x11.BadAccess
+        else:
+            xi_xclient.send_request(
+                xi.XChangeDeviceControlRequest(
+                    opcode,
+                    xi.DEVICE_ENABLE,
+                    dev,
+                    struct.pack("<HHB3x", xi.DEVICE_ENABLE, 8, 0),
+                )
+            )
+            error = x11.BadMatch
+        self.assert_error(xi_xclient, error, f"disable by {how}")
+        assert self.devices(xi_xclient, opcode) == before
+        self.assert_works(xi_xclient, opcode, name)
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.asan
+    @pytest.mark.parametrize("slaves", ["float", "attach"])
+    @pytest.mark.parametrize("remove", ["pointer", "keyboard"])
+    @pytest.mark.parametrize(
+        "state",
+        [
+            "idle",
+            "pointer grabbed",
+            "keyboard grabbed",
+            "keyboard frozen by pointer grab",
+            "pointer frozen by keyboard grab",
+            "both grabbed and frozen",
+            "focus",
+        ],
+    )
+    def test_remove(self, xserver, xi_xclient, state, remove, slaves):
+        """
+        Removing a master disables it first. It may hold a grab, a focus and
+        frozen events at that time.
+        """
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        start = self.devices(xi_xclient, opcode)
+        ptr, kbd = self.add_master(xi_xclient, opcode, "m")
+        found = self.devices(xi_xclient, opcode)
+        for slave, master in (("Xvfb mouse", ptr), ("Xvfb keyboard", kbd)):
+            xi_xclient.send_request(
+                xi.XIAttachSlaveRequest(opcode, found[slave][0], master)
+            )
+        with self.connect(xserver) as other:
+            window = self.mapped_window(other)
+            grabs = {
+                "pointer grabbed": [(ptr, 1, 1)],
+                "keyboard grabbed": [(kbd, 1, 1)],
+                "keyboard frozen by pointer grab": [(ptr, 1, 0)],
+                "pointer frozen by keyboard grab": [(kbd, 1, 0)],
+                "both grabbed and frozen": [(ptr, 0, 1), (kbd, 0, 1)],
+            }
+            for dev, mode, paired in grabs.get(state, []):
+                assert self.grab(other, opcode, dev, window, mode, paired) == 0
+            if state == "focus":
+                other.send_request(xi.XISetFocusRequest(opcode, kbd, window))
+                other.send_request(xi.XIGetFocusRequest(opcode, kbd))
+                resp = self.reply(other)
+                assert struct.unpack_from("<I", resp.data, 8)[0] == window
+            # Buttons and keys that are down, queued if the master is frozen
+            for slave, event, detail in (
+                ("m XTEST pointer", 2, 1),
+                ("Xvfb mouse", 2, 3),
+                ("m XTEST keyboard", 0, 38),
+                ("Xvfb keyboard", 0, 39),
+            ):
+                self.fake_input(xi_xclient, found[slave][0], event, detail)
+
+            request = [opcode, ptr if remove == "pointer" else kbd]
+            if slaves == "attach":
+                request += [
+                    xi.XIAttachToMaster,
+                    xi.VirtualCorePointer,
+                    xi.VirtualCoreKeyboard,
+                ]
+            xi_xclient.send_request(xi.XIRemoveMasterRequest(*request))
+            after = self.devices(xi_xclient, opcode)
+            assert set(after) == set(start), "Not removed"
+            assert slaves == "float" or after == start
+            other.send_request(x11.DestroyWindowRequest(window))
+            self.devices(other, opcode)
+
+            # The new master gets the same device ids
+            assert self.add_master(xi_xclient, opcode, "new") == (ptr, kbd)
+            self.assert_works(xi_xclient, opcode, "new")
+            self.assert_works(xi_xclient, opcode, "Virtual core")
+        self.devices(xi_xclient, opcode)
+        self.stop_clean(xserver)
+
+    @pytest.mark.asan
+    @pytest.mark.parametrize("key_from", ["m XTEST keyboard", "Xvfb keyboard"])
+    def test_remove_replays_events(self, xserver, xi_xclient, key_from):
+        """
+        A held key keeps a passive grab active that freezes the pointer.
+        Removing the master releases the key, which ends the grab and replays
+        the frozen button press. That starts another passive grab, which
+        freezes the keyboard that is being removed.
+        """
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        start = self.devices(xi_xclient, opcode)
+        ptr, kbd = self.add_master(xi_xclient, opcode, "m")
+        found = self.devices(xi_xclient, opcode)
+        xi_xclient.send_request(
+            xi.XIAttachSlaveRequest(opcode, found["Xvfb keyboard"][0], kbd)
+        )
+        with self.connect(xserver) as other:
+            root = other.root_window
+            other.send_request(xi.XISetClientPointerRequest(opcode, ptr))
+            # Core GrabKey and GrabButton, the other half is GrabModeSync
+            other.send_request(
+                struct.pack("<BBHIHBBBxxx", 33, 0, 4, root, 1 << 15, 38, 0, 1)
+            )
+            other.send_request(
+                struct.pack(
+                    "<BBHIHBBIIBxH", 28, 0, 6, root, 1 << 2, 1, 0, 0, 0, 1, 1 << 15
+                )
+            )
+            self.devices(other, opcode)
+
+            def events():
+                """Return the core event types that other got since last time."""
+                other.send_request(xi.XIQueryVersionRequest(opcode=opcode))
+                found = []
+                while True:
+                    resp = other.recv_response(timeout=5.0)
+                    assert isinstance(resp, X11Reply), f"Unexpected {resp}"
+                    if resp.data[0] == 1:
+                        return found
+                    found.append(resp.data[0])
+
+            self.fake_input(xi_xclient, found[key_from][0], 0, 38)
+            assert self.grab(xi_xclient, opcode, ptr) == 4, "Pointer is not frozen"
+            assert 2 in events(), "No KeyPress"
+            self.fake_input(xi_xclient, found["m XTEST pointer"][0], 2, 1)
+            self.devices(xi_xclient, opcode)
+            assert 4 not in events(), "ButtonPress was not frozen"
+
+            xi_xclient.send_request(xi.XIRemoveMasterRequest(opcode, ptr))
+            assert set(self.devices(xi_xclient, opcode)) == set(start)
+            assert 4 in events(), "ButtonPress was not replayed"
+
+            assert self.add_master(xi_xclient, opcode, "new") == (ptr, kbd)
+            self.assert_works(xi_xclient, opcode, "new")
+            self.assert_works(xi_xclient, opcode, "Virtual core")
+        self.stop_clean(xserver)
+
+    def test_devices_run_out(self, xserver, xi_xclient):
+        """A master that can't be added completely must not stay."""
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        found = {}
+        while True:
+            count = len(found)
+            xi_xclient.send_request(
+                xi.XIAddMasterRequest(opcode=opcode, name=b"%d" % count)
+            )
+            xi_xclient.send_request(xi.XIQueryVersionRequest(opcode=opcode))
+            resp = self.reply(xi_xclient)
+            if isinstance(resp, X11Error):
+                break
+            found = self.devices(xi_xclient, opcode)
+            assert len(found) > count
+        assert resp.error_code == x11.BadAlloc
+        self.reply(xi_xclient)
+        assert self.devices(xi_xclient, opcode) == found
+        assert all(enabled for _, _, _, enabled in found.values())
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.asan
+    def test_shutdown_with_grabs_and_focus(self, xserver, xi_xclient):
+        """Shutdown disables every device that is still enabled."""
+        opcode = xi_xclient.query_extension(Extension.XI).opcode
+        ptr, kbd = self.add_master(xi_xclient, opcode, "m")
+        slave = self.devices(xi_xclient, opcode)["Xvfb mouse"][0]
+        xi_xclient.send_request(
+            xi.XISetFocusRequest(opcode, kbd, xi_xclient.root_window)
+        )
+        for dev in (ptr, kbd, slave):
+            assert self.grab(xi_xclient, opcode, dev) == 0
+        self.set_enabled(xi_xclient, opcode, slave, False)
+        self.devices(xi_xclient, opcode)
+        self.stop_clean(xserver)
+
+
+@pytest.mark.parametrize("name", ["Xvfb mouse", "Xvfb keyboard"])
+class TestXIDisabledSlave(DeviceHelpers):
+    """A slave can be disabled, for example a touchpad or on a VT switch."""
+
+    def slave(self, conn, name):
+        opcode = conn.query_extension(Extension.XI).opcode
+        return opcode, self.devices(conn, opcode)[name][0]
+
+    @pytest.mark.parametrize("version", ["XI1", "XI2"])
+    def test_grab_refused(self, xserver, xi_xclient, name, version):
+        opcode, slave = self.slave(xi_xclient, name)
+
+        def status():
+            if version == "XI2":
+                return self.grab(xi_xclient, opcode, slave)
+            xi_xclient.send_request(
+                xi.XGrabDeviceRequest(opcode, slave, xi_xclient.root_window)
+            )
+            resp = self.reply(xi_xclient)
+            assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+            return resp.data[8]
+
+        self.set_enabled(xi_xclient, opcode, slave, False)
+        assert status() == xi.XIAlreadyGrabbed
+        self.set_enabled(xi_xclient, opcode, slave, True)
+        assert status() == 0
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize("to", ["window", "PointerWindow", "InputFocus"])
+    def test_send_event_refused(self, xserver, xi_xclient, name, to):
+        opcode, slave = self.slave(xi_xclient, name)
+        ext = xi_xclient.query_extension(Extension.XI)
+        destination = {"PointerWindow": 0, "InputFocus": 1}.get(to)
+        if destination is None:
+            destination = self.mapped_window(xi_xclient)
+        request = xi.XSendExtensionEventRequest(
+            opcode, slave, destination, ext.first_event + 1
+        )
+        self.set_enabled(xi_xclient, opcode, slave, False)
+        xi_xclient.send_request(request)
+        self.assert_error(xi_xclient, ext.first_error, "send event")
+        self.set_enabled(xi_xclient, opcode, slave, True)
+        self.devices(xi_xclient, opcode)
+        xi_xclient.send_request(request)
+        # An error would arrive here first
+        self.devices(xi_xclient, opcode)
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize("version", ["XI1", "XI2"])
+    def test_ungrab(self, xserver, xi_xclient, name, version):
+        """A slave keeps its grab while disabled, as on a VT switch."""
+        opcode, slave = self.slave(xi_xclient, name)
+        if version == "XI2":
+            assert self.grab(xi_xclient, opcode, slave) == 0
+            ungrab = xi.XIUngrabDeviceRequest(opcode, slave)
+        else:
+            xi_xclient.send_request(
+                xi.XGrabDeviceRequest(opcode, slave, xi_xclient.root_window)
+            )
+            assert self.reply(xi_xclient).data[8] == 0
+            ungrab = xi.XUngrabDeviceRequest(opcode, slave)
+        with self.connect(xserver) as other:
+            self.set_enabled(xi_xclient, opcode, slave, False)
+            self.set_enabled(xi_xclient, opcode, slave, True)
+            self.devices(xi_xclient, opcode)
+            assert self.grab(other, opcode, slave) == 1, "Grab was lost"
+
+            self.set_enabled(xi_xclient, opcode, slave, False)
+            xi_xclient.send_request(ungrab)
+            self.set_enabled(xi_xclient, opcode, slave, True)
+            self.devices(xi_xclient, opcode)
+            assert self.grab(other, opcode, slave) == 0, "Slave still held"
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize("has", ["grab", "focus", "focus, passive grab"])
+    def test_destroy_window(self, xserver, xi_xclient, name, has):
+        """
+        The slave has a grab on the window, or its focus. The focus reverts to
+        the root window, which can have a passive FocusIn grab.
+        """
+        if has != "grab" and name == "Xvfb mouse":
+            pytest.skip("Only a keyboard has a focus")
+        opcode, slave = self.slave(xi_xclient, name)
+        window = self.mapped_window(xi_xclient)
+        if has == "focus, passive grab":
+            xi_xclient.send_request(
+                xi.XIPassiveGrabDeviceRequest(
+                    opcode,
+                    xi_xclient.root_window,
+                    0,
+                    slave,
+                    grab_type=xi.XIGrabtypeFocusIn,
+                )
+            )
+            resp = self.reply(xi_xclient)
+            assert isinstance(resp, X11Reply), f"Expected a reply, got {resp}"
+        if has != "grab":
+            xi_xclient.send_request(xi.XISetFocusRequest(opcode, slave, window))
+            xi_xclient.send_request(xi.XIGetFocusRequest(opcode, slave))
+            resp = self.reply(xi_xclient)
+            assert struct.unpack_from("<I", resp.data, 8)[0] == window
+        else:
+            assert self.grab(xi_xclient, opcode, slave, window) == 0
+        self.set_enabled(xi_xclient, opcode, slave, False)
+        xi_xclient.send_request(x11.DestroyWindowRequest(window))
+        self.set_enabled(xi_xclient, opcode, slave, True)
+        self.devices(xi_xclient, opcode)
+        if has != "focus, passive grab":
+            with self.connect(xserver) as other:
+                assert self.grab(other, opcode, slave) == 0, "Slave still held"
+        assert xserver.is_alive, "Server crashed"
+
+    def test_client_exit(self, xserver, xi_xclient, name):
+        """The slave must come back thawed and free for other clients."""
+        opcode, slave = self.slave(xi_xclient, name)
+        with self.connect(xserver) as other:
+            assert self.grab(other, opcode, slave, mode=0) == 0
+            self.set_enabled(other, opcode, slave, False)
+            self.devices(other, opcode)
+        # Give the server a few rounds to handle the disconnect
+        for _ in range(5):
+            self.devices(xi_xclient, opcode)
+        self.set_enabled(xi_xclient, opcode, slave, True)
+        if name == "Xvfb keyboard":
+            self.fake_input(xi_xclient, slave, 0, 39)
+            assert self.key_is_down(xi_xclient, opcode, slave, 39), "Still frozen"
+            self.fake_input(xi_xclient, slave, 1, 39)
+        assert self.grab(xi_xclient, opcode, slave) == 0, "Slave still held"
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize("master", ["stays", "removed"])
+    def test_replay(self, xserver, xi_xclient, name, master):
+        """
+        There is no sprite to replay the frozen event with, unless the end of
+        the grab returns the slave to its master.
+        """
+        if name == "Xvfb mouse":
+            pytest.skip("The test waits for a key")
+        opcode, slave = self.slave(xi_xclient, name)
+        ptr, kbd = self.add_master(xi_xclient, opcode, "m")
+        xi_xclient.send_request(xi.XIAttachSlaveRequest(opcode, slave, kbd))
+        self.devices(xi_xclient, opcode)
+        with self.connect(xserver) as other:
+            # Don't read from this client any more, it gets the key event
+            key_press = 1 << 2
+            assert self.grab(other, opcode, slave, mode=0, mask=key_press) == 0
+            other.send_request(xi.XIAllowEventsRequest(opcode, slave, xi.XISyncDevice))
+            self.fake_input(other, slave, 0, 38)
+            for _ in range(50):
+                if self.key_is_down(xi_xclient, opcode, slave, 38):
+                    break
+            else:
+                pytest.fail("Key press did not arrive")
+            if master == "removed":
+                xi_xclient.send_request(xi.XIRemoveMasterRequest(opcode, ptr))
+            self.set_enabled(xi_xclient, opcode, slave, False)
+            self.devices(xi_xclient, opcode)
+            other.send_request(
+                xi.XIAllowEventsRequest(opcode, slave, xi.XIReplayDevice)
+            )
+            for _ in range(5):
+                self.devices(xi_xclient, opcode)
+            self.set_enabled(xi_xclient, opcode, slave, True)
+            assert self.grab(xi_xclient, opcode, slave) == 0, "Slave still held"
+        assert xserver.is_alive, "Server crashed"
+
+    @pytest.mark.asan
+    @pytest.mark.parametrize("remove_master", [False, True])
+    def test_returns_to_its_master(self, xserver, xi_xclient, name, remove_master):
+        """Also when it is disabled at the time of the ungrab."""
+        opcode, slave = self.slave(xi_xclient, name)
+        ptr, kbd = self.add_master(xi_xclient, opcode, "m")
+        master = ptr if name == "Xvfb mouse" else kbd
+        xi_xclient.send_request(xi.XIAttachSlaveRequest(opcode, slave, master))
+        assert self.grab(xi_xclient, opcode, slave) == 0
+        self.set_enabled(xi_xclient, opcode, slave, False)
+        xi_xclient.send_request(xi.XIUngrabDeviceRequest(opcode, slave))
+        assert self.devices(xi_xclient, opcode)[name][2:] == (master, False)
+        if remove_master:
+            xi_xclient.send_request(xi.XIRemoveMasterRequest(opcode, ptr))
+        self.set_enabled(xi_xclient, opcode, slave, True)
+        found = self.devices(xi_xclient, opcode)[name]
+        assert found[3], "Slave was not enabled"
+        assert remove_master or found[2] == master
+        self.stop_clean(xserver)
