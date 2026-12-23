@@ -1,7 +1,6 @@
 # XLibre Xserver
 
-> [!NOTE]
-> **AI-assisted fork changes** <sup>[About my tags](https://github.com/ztancrell)</sup>
+[![AI-assisted fork changes](https://raw.githubusercontent.com/ztancrell/ztancrell/main/imgs/ai-assisted-fork.svg)](https://github.com/ztancrell)
 
 [![GetMerged Scorecard](https://getmerged.abhishekco.de/api/badge/X11Libre/xserver)](https://getmerged.abhishekco.de/X11Libre/xserver)
 
