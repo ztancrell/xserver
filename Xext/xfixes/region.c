@@ -635,22 +635,32 @@ ProcXFixesExpandRegion(ClientPtr client)
     int nBoxes = RegionNumRects(pSource);
     BoxPtr pSrc = RegionRects(pSource);
     if (nBoxes) {
-        BoxPtr pTmp = calloc(nBoxes, sizeof(BoxRec));
+        xRectangle *pTmp = calloc(nBoxes, sizeof(xRectangle));
         if (!pTmp)
             return BadAlloc;
         for (int i = 0; i < nBoxes; i++) {
-            pTmp[i].x1 = pSrc[i].x1 - stuff->left;
-            pTmp[i].x2 = pSrc[i].x2 + stuff->right;
-            pTmp[i].y1 = pSrc[i].y1 - stuff->top;
-            pTmp[i].y2 = pSrc[i].y2 + stuff->bottom;
+            /* box coordinates are 16 bit: clamp, or a grown side wraps */
+            int x1 = max(pSrc[i].x1 - stuff->left, MINSHORT);
+            int x2 = min(pSrc[i].x2 + stuff->right, MAXSHORT);
+            int y1 = max(pSrc[i].y1 - stuff->top, MINSHORT);
+            int y2 = min(pSrc[i].y2 + stuff->bottom, MAXSHORT);
+
+            pTmp[i].x = x1;
+            pTmp[i].y = y1;
+            pTmp[i].width = x2 - x1;
+            pTmp[i].height = y2 - y1;
         }
-        RegionEmpty(pDestination);
-        for (int i = 0; i < nBoxes; i++) {
-            RegionRec r;
-            RegionInit(&r, &pTmp[i], 0);
-            RegionUnion(pDestination, pDestination, &r);
-        }
+        RegionPtr pNew = RegionFromRects(nBoxes, pTmp, CT_UNSORTED);
         free(pTmp);
+        if (RegionBroken(pNew)) {
+            RegionDestroy(pNew);
+            return BadAlloc;
+        }
+        /* swap instead of copy, so the destination can't end up broken */
+        RegionRec old = *pDestination;
+        *pDestination = *pNew;
+        *pNew = old;
+        RegionDestroy(pNew);
     }
     return Success;
 }
