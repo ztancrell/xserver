@@ -749,21 +749,15 @@ ProcChangeSaveSet(ClientPtr client)
 }
 
 int
-ProcReparentWindow(ClientPtr client)
+DoReparentWindowReq(ClientPtr client, XID window, XID parent, int x, int y)
 {
-    X_REQUEST_HEAD_STRUCT(xReparentWindowReq);
-    X_REQUEST_FIELD_CARD32(window);
-    X_REQUEST_FIELD_CARD32(parent);
-    X_REQUEST_FIELD_CARD16(x);
-    X_REQUEST_FIELD_CARD16(y);
-
     WindowPtr pWin;
-    int rc = dixLookupWindow(&pWin, stuff->window, client, DixManageAccess);
+    int rc = dixLookupWindow(&pWin, window, client, DixManageAccess);
     if (rc != Success)
         return rc;
 
     WindowPtr pParent;
-    rc = dixLookupWindow(&pParent, stuff->parent, client, DixAddAccess);
+    rc = dixLookupWindow(&pParent, parent, client, DixAddAccess);
     if (rc != Success)
         return rc;
     if (!SAME_SCREENS(pWin->drawable, pParent->drawable))
@@ -774,8 +768,20 @@ ProcReparentWindow(ClientPtr client)
     if ((pWin->drawable.class != InputOnly) &&
         (pParent->drawable.class == InputOnly))
         return BadMatch;
-    return ReparentWindow(pWin, pParent,
-                          (short) stuff->x, (short) stuff->y, client);
+    return ReparentWindow(pWin, pParent, (short) x, (short) y, client);
+}
+
+int
+ProcReparentWindow(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xReparentWindowReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(parent);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+
+    return DoReparentWindowReq(client, stuff->window, stuff->parent,
+                               stuff->x, stuff->y);
 }
 
 int
@@ -1944,6 +1950,29 @@ ProcFillPoly(ClientPtr client)
 }
 
 int
+DoPolyFillRectangleReq(ClientPtr client, XID drawable, XID gc,
+                       int nrects, xRectangle *rects)
+{
+    DrawablePtr pDraw;
+    GCPtr pGC;
+    int rc;
+
+    rc = dixLookupDrawable(&pDraw, drawable, client, M_ANY, DixWriteAccess);
+    if (rc != Success)
+        return rc;
+    rc = dixLookupGC(&pGC, gc, client, DixUseAccess);
+    if (rc != Success)
+        return rc;
+    if ((pGC->depth != pDraw->depth) || (pGC->pScreen != pDraw->pScreen))
+        return BadMatch;
+    if (pGC->serialNumber != pDraw->serialNumber)
+        ValidateGC(pDraw, pGC);
+    if (nrects)
+        (*pGC->ops->PolyFillRect)(pDraw, pGC, nrects, rects);
+    return Success;
+}
+
+int
 ProcPolyFillRectangle(ClientPtr client)
 {
     X_REQUEST_HEAD_AT_LEAST(xPolyPointReq);
@@ -1952,20 +1981,12 @@ ProcPolyFillRectangle(ClientPtr client)
     X_REQUEST_FIELD_CARD32(gc);
     X_REQUEST_REST_CARD16();
 
-    int things;
-    GCPtr pGC;
-    DrawablePtr pDraw;
-
-    VALIDATE_DRAWABLE_AND_GC(stuff->drawable, pDraw, DixWriteAccess);
-    things = (client->req_len << 2) - sizeof(xPolyFillRectangleReq);
+    int things = (client->req_len << 2) - sizeof(xPolyFillRectangleReq);
     if (things & 4)
         return BadLength;
     things >>= 3;
-
-    if (things)
-        (*pGC->ops->PolyFillRect) (pDraw, pGC, things,
-                                   (xRectangle *) &stuff[1]);
-    return Success;
+    return DoPolyFillRectangleReq(client, stuff->drawable, stuff->gc, things,
+                                  (xRectangle *) &stuff[1]);
 }
 
 int
@@ -2353,86 +2374,103 @@ ProcImageText16(ClientPtr client)
 }
 
 int
-ProcCreateColormap(ClientPtr client)
+DoCreateColormapReq(ClientPtr client, XID mid, XID window, VisualID visual,
+                    CARD8 alloc)
 {
-    VisualPtr pVisual;
     ColormapPtr pmap;
-    Colormap mid;
     WindowPtr pWin;
     ScreenPtr pScreen;
+    int result;
 
-    X_REQUEST_HEAD_STRUCT(xCreateColormapReq);
-    X_REQUEST_FIELD_CARD32(mid);
-    X_REQUEST_FIELD_CARD32(window);
-    X_REQUEST_FIELD_CARD32(visual);
-    int i, result;
-
-    if ((stuff->alloc != AllocNone) && (stuff->alloc != AllocAll)) {
-        client->errorValue = stuff->alloc;
+    if ((alloc != AllocNone) && (alloc != AllocAll)) {
+        client->errorValue = alloc;
         return BadValue;
     }
-    mid = stuff->mid;
     LEGAL_NEW_RESOURCE(mid, client);
-    result = dixLookupWindow(&pWin, stuff->window, client, DixGetAttrAccess);
-    if (result != Success)
+    result = dixLookupWindow(&pWin, window, client, DixGetAttrAccess);
+    if (result != Success) {
         return result;
+    }
 
     pScreen = pWin->drawable.pScreen;
-    for (i = 0, pVisual = pScreen->visuals;
-         i < pScreen->numVisuals; i++, pVisual++) {
-        if (pVisual->vid != stuff->visual)
+    for (int i = 0; i < pScreen->numVisuals; i++) {
+        VisualPtr pVisual = &pScreen->visuals[i];
+
+        if (pVisual->vid != visual) {
             continue;
-        return dixCreateColormap(mid, pScreen, pVisual, &pmap,
-                                 (int) stuff->alloc, client);
+        }
+        return dixCreateColormap(mid, pScreen, pVisual, &pmap, (int) alloc,
+                                 client);
     }
-    client->errorValue = stuff->visual;
+    client->errorValue = visual;
     return BadMatch;
 }
 
 int
-ProcFreeColormap(ClientPtr client)
+ProcCreateColormap(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xCreateColormapReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(visual);
+
+    return DoCreateColormapReq(client, stuff->mid, stuff->window,
+                               stuff->visual, stuff->alloc);
+}
+
+int
+DoFreeColormapReq(ClientPtr client, XID id)
 {
     ColormapPtr pmap;
     int rc;
 
-    X_REQUEST_HEAD_STRUCT(xResourceReq);
-
-    X_REQUEST_FIELD_CARD32(id);
-
-    rc = dixLookupResourceByType((void **) &pmap, stuff->id, X11_RESTYPE_COLORMAP,
+    rc = dixLookupResourceByType((void **) &pmap, id, X11_RESTYPE_COLORMAP,
                                  client, DixDestroyAccess);
     if (rc == Success) {
         /* Freeing a default colormap is a no-op */
         if (!(pmap->flags & CM_IsDefault))
-            FreeResource(stuff->id, X11_RESTYPE_NONE);
+            FreeResource(id, X11_RESTYPE_NONE);
         return Success;
     }
     else {
-        client->errorValue = stuff->id;
+        client->errorValue = id;
         return rc;
     }
 }
 
 int
-ProcCopyColormapAndFree(ClientPtr client)
+ProcFreeColormap(ClientPtr client)
 {
-    Colormap mid;
-    ColormapPtr pSrcMap;
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
-    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
-    X_REQUEST_FIELD_CARD32(mid);
-    X_REQUEST_FIELD_CARD32(srcCmap);
+    return DoFreeColormapReq(client, stuff->id);
+}
+
+int
+DoCopyColormapAndFreeReq(ClientPtr client, XID mid, XID srcCmap)
+{
+    ColormapPtr pSrcMap;
     int rc;
 
-    mid = stuff->mid;
     LEGAL_NEW_RESOURCE(mid, client);
-    rc = dixLookupResourceByType((void **) &pSrcMap, stuff->srcCmap,
+    rc = dixLookupResourceByType((void **) &pSrcMap, srcCmap,
                                  X11_RESTYPE_COLORMAP, client,
                                  DixReadAccess | DixRemoveAccess);
     if (rc == Success)
         return CopyColormapAndFree(mid, pSrcMap, client->index);
-    client->errorValue = stuff->srcCmap;
+    client->errorValue = srcCmap;
     return rc;
+}
+
+int
+ProcCopyColormapAndFree(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(srcCmap);
+
+    return DoCopyColormapAndFreeReq(client, stuff->mid, stuff->srcCmap);
 }
 
 int

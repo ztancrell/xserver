@@ -15,6 +15,12 @@ if build_glamor
     srcs += 'ms_glamor.c'
 endif
 
+if build_kdrive_linux
+    modesetting_os = linux
+else
+    modesetting_os = stub
+endif
+
 xmodesetting_server = executable(
     'Xmodesetting',
     srcs,
@@ -28,7 +34,7 @@ xmodesetting_server = executable(
     link_with: [
         libxserver_main,
         kdrive,
-        linux,
+        modesetting_os,
         libxserver_fb,
         libxserver,
         libxserver_glx,
