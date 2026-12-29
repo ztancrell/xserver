@@ -2605,6 +2605,9 @@ PanoramiXCreateColormap(ClientPtr client)
     X_REQUEST_FIELD_CARD32(window);
     X_REQUEST_FIELD_CARD32(visual);
 
+    /* The loop reaches the client's ID (screen 0) last, so check it first */
+    LEGAL_NEW_RESOURCE(stuff->mid, client);
+
     result = dixLookupResourceByType((void **) &win, stuff->window,
                                      XRT_WINDOW, client, DixReadAccess);
     if (result != Success) {
@@ -2645,6 +2648,7 @@ PanoramiXFreeColormap(ClientPtr client)
     int result;
 
     X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
     client->errorValue = stuff->id;
 
@@ -2654,13 +2658,12 @@ PanoramiXFreeColormap(ClientPtr client)
         return result;
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->id = cmap->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_FreeColormap]) (client);
+        result = DoFreeColormapReq(client, cmap->info[walkScreenIdx].id);
         if (result != Success)
             break;
     });
 
-    /* Since ProcFreeColormap is using FreeResource, it will free
+    /* Since DoFreeColormapReq is using FreeResource, it will free
        our resource for us on the last pass through the loop above */
 
     return result;
@@ -2673,6 +2676,11 @@ PanoramiXCopyColormapAndFree(ClientPtr client)
     int result;
 
     X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(srcCmap);
+
+    /* The loop reaches the client's ID (screen 0) last, so check it first */
+    LEGAL_NEW_RESOURCE(stuff->mid, client);
 
     client->errorValue = stuff->srcCmap;
 
@@ -2689,9 +2697,9 @@ PanoramiXCopyColormapAndFree(ClientPtr client)
     panoramix_setup_ids(newCmap, client, stuff->mid);
 
     XINERAMA_FOR_EACH_SCREEN_BACKWARD({
-        stuff->srcCmap = cmap->info[walkScreenIdx].id;
-        stuff->mid = newCmap->info[walkScreenIdx].id;
-        result = (*SavedProcVector[X_CopyColormapAndFree]) (client);
+        result = DoCopyColormapAndFreeReq(client,
+                                          newCmap->info[walkScreenIdx].id,
+                                          cmap->info[walkScreenIdx].id);
         if (result != Success)
             break;
     });

@@ -49,6 +49,23 @@ class QueryClientsRequest:
 
 
 @dataclass
+class QueryClientResourcesRequest:
+    """XResQueryClientResources request."""
+
+    opcode: int
+    xid: int
+
+    def to_bytes(self, byte_order: str = "<") -> bytes:
+        return struct.pack(
+            f"{byte_order}BBHI",
+            self.opcode,
+            XResQueryClientResources,
+            2,
+            self.xid,
+        )
+
+
+@dataclass
 class QueryClientIdsRequest:
     """XResQueryClientIds request.
 

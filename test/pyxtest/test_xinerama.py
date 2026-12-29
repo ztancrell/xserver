@@ -5,7 +5,7 @@
 import struct
 
 import pytest
-from proto import xinerama
+from proto import xinerama, xres
 from proto.x11 import (
     CopyAreaRequest,
     CopyPlaneRequest,
@@ -25,6 +25,7 @@ from proto.x11 import (
     ConfigureWindowRequest,
     GetGeometryRequest,
     GetImageRequest,
+    InternAtomRequest,
     CreateWindowRequest,
     DestroySubwindowsRequest,
     DestroyWindowRequest,
@@ -32,7 +33,7 @@ from proto.x11 import (
     TranslateCoordsRequest,
     UnmapWindowRequest,
 )
-from xclient import Extension, RawX11Connection, X11Error, X11Reply
+from xclient import BadIDChoice, Extension, RawX11Connection, X11Error, X11Reply
 
 
 class TestPseudoramiXGetState:
@@ -198,6 +199,164 @@ class TestPanoramiXCreateColormap:
                 conn.close()
 
         assert xvfb.is_alive, "Server crashed"
+
+
+class TestPanoramiXFreeColormap:
+    @pytest.fixture
+    def xserver_args(self):
+        return [
+            "-screen",
+            "0",
+            "640x480x24",
+            "-screen",
+            "1",
+            "640x480x24",
+            "+xinerama",
+            "+byteswappedclients",
+        ]
+
+    @staticmethod
+    def _colormap_count(conn):
+        """Count the client's colormaps on all screens.
+
+        Also a round trip: an error from an earlier request arrives here
+        instead of the expected reply.
+        """
+        conn.send_request(InternAtomRequest(name="COLORMAP"))
+        resp = conn.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), f"Expected InternAtom reply, got {resp}"
+        atom = struct.unpack_from(f"{conn._byte_order}I", resp.data, 8)[0]
+
+        ext = conn.query_extension(Extension.XRES)
+        if not ext:
+            pytest.skip("X-Resource extension not available")
+        conn.send_request(
+            xres.QueryClientResourcesRequest(
+                opcode=ext.opcode, xid=conn._resource_id_base
+            )
+        )
+        resp = conn.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), (
+            f"Expected QueryClientResources reply, got {resp}"
+        )
+        num_types = struct.unpack_from(f"{conn._byte_order}I", resp.data, 8)[0]
+        counts = dict(
+            struct.unpack_from(f"{conn._byte_order}II", resp.data, 32 + 8 * i)
+            for i in range(num_types)
+        )
+        return counts.get(atom, 0)
+
+    @staticmethod
+    def _create_colormap(conn, colormap=None):
+        if colormap is None:
+            colormap = conn.alloc_id()
+        conn.send_request(
+            struct.pack(
+                f"{conn._byte_order}BBHIII",
+                78,
+                0,
+                4,
+                colormap,
+                conn.root_window,
+                conn.root_visual,
+            )
+        )
+        return colormap
+
+    @staticmethod
+    def _copy_colormap_and_free(conn, colormap, source):
+        conn.send_request(
+            struct.pack(f"{conn._byte_order}BBHII", 80, 0, 3, colormap, source)
+        )
+
+    @staticmethod
+    def _free_colormap(conn, colormap):
+        conn.send_request(struct.pack(f"{conn._byte_order}BBHI", 79, 0, 2, colormap))
+
+    @pytest.mark.parametrize(
+        "swapped",
+        [False, pytest.param(True, marks=pytest.mark.swapped_client)],
+        ids=["native", "swapped"],
+    )
+    def test_free_colormap_on_all_screens(self, xvfb, swapped):
+        conn = RawX11Connection(xvfb.display_num, swapped=swapped)
+        try:
+            if not conn.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+            baseline = self._colormap_count(conn)
+
+            colormap = self._create_colormap(conn)
+            assert self._colormap_count(conn) == baseline + 2
+
+            self._free_colormap(conn, colormap)
+            assert self._colormap_count(conn) == baseline, (
+                "FreeColormap did not free the colormap on every screen"
+            )
+        finally:
+            conn.close()
+
+        assert xvfb.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize(
+        "swapped",
+        [False, pytest.param(True, marks=pytest.mark.swapped_client)],
+        ids=["native", "swapped"],
+    )
+    def test_copy_colormap_and_free_on_all_screens(self, xvfb, swapped):
+        conn = RawX11Connection(xvfb.display_num, swapped=swapped)
+        try:
+            if not conn.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+            baseline = self._colormap_count(conn)
+
+            source = self._create_colormap(conn)
+            copy = conn.alloc_id()
+            self._copy_colormap_and_free(conn, copy, source)
+            assert self._colormap_count(conn) == baseline + 4, (
+                "CopyColormapAndFree did not copy the colormap on every screen"
+            )
+
+            self._free_colormap(conn, copy)
+            self._free_colormap(conn, source)
+            assert self._colormap_count(conn) == baseline, (
+                "FreeColormap did not free both colormaps on every screen"
+            )
+        finally:
+            conn.close()
+
+        assert xvfb.is_alive, "Server crashed"
+
+    @pytest.mark.parametrize("request_name", ["create", "copy"])
+    @pytest.mark.parametrize(
+        "swapped",
+        [False, pytest.param(True, marks=pytest.mark.swapped_client)],
+        ids=["native", "swapped"],
+    )
+    def test_colormap_id_in_use_leaves_no_colormaps(self, xvfb, swapped, request_name):
+        conn = RawX11Connection(xvfb.display_num, swapped=swapped)
+        try:
+            if not conn.query_extension(Extension.XINERAMA):
+                pytest.skip("XINERAMA extension not available")
+            colormap = self._create_colormap(conn)
+            before = self._colormap_count(conn)
+
+            if request_name == "create":
+                self._create_colormap(conn, colormap)
+            else:
+                self._copy_colormap_and_free(conn, colormap, colormap)
+            resp = conn.recv_response(timeout=5.0)
+            assert isinstance(resp, X11Error), f"Expected BadIDChoice, got {resp}"
+            assert resp.error_code == BadIDChoice
+            assert resp.resource_id == colormap
+
+            assert self._colormap_count(conn) == before, (
+                "The failed request left colormaps on other screens"
+            )
+        finally:
+            conn.close()
+
+        assert xvfb.is_alive, "Server crashed"
+
 
 class TestPanoramiXChangeWindowAttributes:
     @pytest.fixture

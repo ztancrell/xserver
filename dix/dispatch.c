@@ -2419,49 +2419,58 @@ ProcCreateColormap(ClientPtr client)
 }
 
 int
-ProcFreeColormap(ClientPtr client)
+DoFreeColormapReq(ClientPtr client, XID id)
 {
     ColormapPtr pmap;
     int rc;
 
-    X_REQUEST_HEAD_STRUCT(xResourceReq);
-
-    X_REQUEST_FIELD_CARD32(id);
-
-    rc = dixLookupResourceByType((void **) &pmap, stuff->id, X11_RESTYPE_COLORMAP,
+    rc = dixLookupResourceByType((void **) &pmap, id, X11_RESTYPE_COLORMAP,
                                  client, DixDestroyAccess);
     if (rc == Success) {
         /* Freeing a default colormap is a no-op */
         if (!(pmap->flags & CM_IsDefault))
-            FreeResource(stuff->id, X11_RESTYPE_NONE);
+            FreeResource(id, X11_RESTYPE_NONE);
         return Success;
     }
     else {
-        client->errorValue = stuff->id;
+        client->errorValue = id;
         return rc;
     }
 }
 
 int
-ProcCopyColormapAndFree(ClientPtr client)
+ProcFreeColormap(ClientPtr client)
 {
-    Colormap mid;
-    ColormapPtr pSrcMap;
+    X_REQUEST_HEAD_STRUCT(xResourceReq);
+    X_REQUEST_FIELD_CARD32(id);
 
-    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
-    X_REQUEST_FIELD_CARD32(mid);
-    X_REQUEST_FIELD_CARD32(srcCmap);
+    return DoFreeColormapReq(client, stuff->id);
+}
+
+int
+DoCopyColormapAndFreeReq(ClientPtr client, XID mid, XID srcCmap)
+{
+    ColormapPtr pSrcMap;
     int rc;
 
-    mid = stuff->mid;
     LEGAL_NEW_RESOURCE(mid, client);
-    rc = dixLookupResourceByType((void **) &pSrcMap, stuff->srcCmap,
+    rc = dixLookupResourceByType((void **) &pSrcMap, srcCmap,
                                  X11_RESTYPE_COLORMAP, client,
                                  DixReadAccess | DixRemoveAccess);
     if (rc == Success)
         return CopyColormapAndFree(mid, pSrcMap, client->index);
-    client->errorValue = stuff->srcCmap;
+    client->errorValue = srcCmap;
     return rc;
+}
+
+int
+ProcCopyColormapAndFree(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xCopyColormapAndFreeReq);
+    X_REQUEST_FIELD_CARD32(mid);
+    X_REQUEST_FIELD_CARD32(srcCmap);
+
+    return DoCopyColormapAndFreeReq(client, stuff->mid, stuff->srcCmap);
 }
 
 int
